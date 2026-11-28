@@ -1523,6 +1523,9 @@ private fun InteractiveCarrilloMapCanvas(
             // Street-by-street or curved fallback route with outer glow + sweeping animated light pulse
             if (destinationLatLng != null) {
                 val destPos = toOffset(destinationLatLng)
+                val glowStrokePx = 10.dp.toPx()
+                val coreStrokePx = 4.2.dp.toPx()
+                val shimmerStrokePx = 4.8.dp.toPx()
                 if (routePolylinePoints.size >= 2) {
                     val streetOffsets = routePolylinePoints.map { toOffset(it) }
                     val streetPath = Path().apply {
@@ -1534,12 +1537,12 @@ private fun InteractiveCarrilloMapCanvas(
                     drawPath(
                         path = streetPath,
                         color = routeColor.copy(alpha = 0.28f),
-                        style = Stroke(width = 20f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(width = glowStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                     drawPath(
                         path = streetPath,
                         color = routeColor,
-                        style = Stroke(width = 7.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(width = coreStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
 
                     val pulseStart = (routeShimmerT - 0.22f).coerceIn(0f, 1f)
@@ -1556,7 +1559,7 @@ private fun InteractiveCarrilloMapCanvas(
                         drawPath(
                             path = shimmerPath,
                             color = BrandSkyTint.copy(alpha = 0.92f),
-                            style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            style = Stroke(width = shimmerStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
                 } else {
@@ -1569,12 +1572,12 @@ private fun InteractiveCarrilloMapCanvas(
                     drawPath(
                         path = routePath,
                         color = routeColor.copy(alpha = 0.28f),
-                        style = Stroke(width = 20f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(width = glowStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                     drawPath(
                         path = routePath,
                         color = routeColor,
-                        style = Stroke(width = 7.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        style = Stroke(width = coreStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
 
                     val pulseStart = (routeShimmerT - 0.22f).coerceIn(0f, 1f)
@@ -1590,68 +1593,79 @@ private fun InteractiveCarrilloMapCanvas(
                         drawPath(
                             path = shimmerPath,
                             color = BrandSkyTint.copy(alpha = 0.92f),
-                            style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            style = Stroke(width = shimmerStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
                 }
 
-                // Destination Square Pin
+                // Destination Square Pin (density-scaled)
+                val headSizePx = 19.dp.toPx()
+                val stemHeightPx = 14.dp.toPx()
+                val pinTopY = destPos.y - stemHeightPx - headSizePx
+                val pinRadiusPx = 4.5.dp.toPx()
+                val innerSquarePx = 6.5.dp.toPx()
                 drawCircle(
-                    color = BrandRed.copy(alpha = 0.28f),
-                    radius = 20f,
+                    color = BrandRed.copy(alpha = 0.30f),
+                    radius = 10.dp.toPx(),
                     center = destPos
                 )
                 drawLine(
                     color = PureBlack,
                     start = destPos,
-                    end = Offset(destPos.x, destPos.y - 30f),
-                    strokeWidth = 5.5f,
+                    end = Offset(destPos.x, destPos.y - stemHeightPx),
+                    strokeWidth = 3.dp.toPx(),
                     cap = StrokeCap.Round
+                )
+                drawCircle(
+                    color = BrandRed,
+                    radius = 3.2.dp.toPx(),
+                    center = destPos
                 )
                 drawRoundRect(
                     color = PureBlack,
-                    topLeft = Offset(destPos.x - 17f, destPos.y - 60f),
-                    size = Size(34f, 34f),
-                    cornerRadius = CornerRadius(8f, 8f)
+                    topLeft = Offset(destPos.x - headSizePx / 2f, pinTopY),
+                    size = Size(headSizePx, headSizePx),
+                    cornerRadius = CornerRadius(pinRadiusPx, pinRadiusPx)
                 )
                 drawRoundRect(
                     color = BrandSkyTint,
-                    topLeft = Offset(destPos.x - 17f, destPos.y - 60f),
-                    size = Size(34f, 34f),
-                    cornerRadius = CornerRadius(8f, 8f),
-                    style = Stroke(width = 2.2f)
+                    topLeft = Offset(destPos.x - headSizePx / 2f, pinTopY),
+                    size = Size(headSizePx, headSizePx),
+                    cornerRadius = CornerRadius(pinRadiusPx, pinRadiusPx),
+                    style = Stroke(width = 1.6.dp.toPx())
                 )
                 drawRect(
                     color = PureWhite,
-                    topLeft = Offset(destPos.x - 6f, destPos.y - 49f),
-                    size = Size(12f, 12f)
+                    topLeft = Offset(destPos.x - innerSquarePx / 2f, pinTopY + (headSizePx - innerSquarePx) / 2f),
+                    size = Size(innerSquarePx, innerSquarePx)
                 )
             }
 
-            // Dual Uber/DiDi Radar Sonar Waves around Pickup Puck
-            val maxSonarPx = if (isSearchingDrivers) 130f else 72f
+            // Dual Uber/DiDi Radar Sonar Waves around Pickup Puck (density-scaled)
+            val baseSonarPx = 10.dp.toPx()
+            val maxSonarPx = if (isSearchingDrivers) 72.dp.toPx() else 38.dp.toPx()
             drawCircle(
                 color = BrandEmerald.copy(alpha = (1f - sonarWave1) * 0.22f),
-                radius = 18f + sonarWave1 * maxSonarPx,
+                radius = baseSonarPx + sonarWave1 * maxSonarPx,
                 center = originPos
             )
             drawCircle(
                 color = BrandEmerald.copy(alpha = (1f - sonarWave1) * 0.55f),
-                radius = 18f + sonarWave1 * maxSonarPx,
+                radius = baseSonarPx + sonarWave1 * maxSonarPx,
                 center = originPos,
-                style = Stroke(width = 2.5f)
+                style = Stroke(width = 1.6.dp.toPx())
             )
             drawCircle(
                 color = BrandSkyTint.copy(alpha = (1f - sonarWave2) * 0.42f),
-                radius = 18f + sonarWave2 * maxSonarPx,
+                radius = baseSonarPx + sonarWave2 * maxSonarPx,
                 center = originPos,
-                style = Stroke(width = 2f)
+                style = Stroke(width = 1.3.dp.toPx())
             )
 
-            // Live GPS Pickup Puck
-            drawCircle(color = PureBlack, radius = 17f, center = originPos)
-            drawCircle(color = PureWhite, radius = 13.5f, center = originPos)
-            drawCircle(color = BrandEmerald, radius = 7.5f, center = originPos)
+            // Live GPS Pickup Puck (density-scaled)
+            drawCircle(color = PureBlack, radius = 9.5.dp.toPx(), center = originPos)
+            drawCircle(color = PureWhite, radius = 7.2.dp.toPx(), center = originPos)
+            drawCircle(color = BrandEmerald, radius = 4.dp.toPx(), center = originPos)
 
             // Render ONLY REAL online drivers / delivery riders with smooth telemetry interpolation
             effectiveUnits.forEach { unit ->
@@ -1662,21 +1676,23 @@ private fun InteractiveCarrilloMapCanvas(
 
                 if (unit.isPrimary) {
                     drawCircle(
-                        color = BrandEmerald.copy(alpha = 0.24f + 0.12f * (1f - sonarWave1)),
-                        radius = 34f + 8f * sonarWave1,
+                        color = BrandEmerald.copy(alpha = 0.24f + 0.14f * (1f - sonarWave1)),
+                        radius = 24.dp.toPx() + 6.dp.toPx() * sonarWave1,
                         center = unitPos
                     )
                 }
                 if (unit.vehicleType == MapVehicleType.MOTO) {
                     drawDidiDeliveryMoto(
                         center = unitPos,
-                        bearingDegrees = bearing
+                        bearingDegrees = bearing,
+                        scale = density.density
                     )
                 } else {
                     drawUberTopDownCar(
                         center = unitPos,
                         bearingDegrees = bearing,
-                        isPrimary = unit.isPrimary
+                        isPrimary = unit.isPrimary,
+                        scale = density.density
                     )
                 }
             }
@@ -1773,11 +1789,17 @@ private fun InteractiveCarrilloMapCanvas(
             }
         }
 
-        // Pickup Label (clamped cleanly inside screen bounds and separated from destination)
+        // Pickup Label (clamped cleanly inside screen bounds without overlapping puck)
         val placePickupBelow = destPos == null || originPos.y >= destPos.y
         val pickupSize = labelSizes["pickup_label"]
-        val pickupHalfW = (pickupSize?.width ?: 220) / 2f
-        val pickupDesiredY = if (placePickupBelow) originPos.y + 22f else originPos.y - 58f
+        val pickupHalfW = (pickupSize?.width ?: with(density) { 120.dp.roundToPx() }) / 2f
+        val pickupH = (pickupSize?.height ?: with(density) { 26.dp.roundToPx() }).toFloat()
+        val puckGapPx = with(density) { 13.dp.toPx() }
+        val pickupDesiredY = if (placePickupBelow) {
+            originPos.y + puckGapPx
+        } else {
+            originPos.y - puckGapPx - pickupH
+        }
         Row(
             modifier = Modifier
                 .onSizeChanged { labelSizes["pickup_label"] = it }
@@ -1812,11 +1834,18 @@ private fun InteractiveCarrilloMapCanvas(
             )
         }
 
-        // Destination Label (clamped cleanly inside screen bounds)
+        // Destination Label (clamped cleanly above or below square pin without hiding it)
         if (destPos != null) {
             val destSize = labelSizes["dest_label"]
-            val destHalfW = (destSize?.width ?: 220) / 2f
-            val destDesiredY = if (originPos.y >= destPos.y) destPos.y - 96f else destPos.y + 18f
+            val destHalfW = (destSize?.width ?: with(density) { 130.dp.roundToPx() }) / 2f
+            val destH = (destSize?.height ?: with(density) { 26.dp.roundToPx() }).toFloat()
+            val pinTotalHeightPx = with(density) { 35.dp.toPx() }
+            val pinClearancePx = with(density) { 6.dp.toPx() }
+            val destDesiredY = if (originPos.y >= destPos.y) {
+                destPos.y - pinTotalHeightPx - destH - pinClearancePx
+            } else {
+                destPos.y + with(density) { 10.dp.toPx() }
+            }
             Row(
                 modifier = Modifier
                     .onSizeChanged { labelSizes["dest_label"] = it }
@@ -1852,18 +1881,22 @@ private fun InteractiveCarrilloMapCanvas(
             }
         }
 
-        // Floating labels ONLY for real online drivers / delivery riders
+        // Floating labels ONLY for real online drivers / delivery riders (positioned cleanly above vehicle)
         unitOffsets.forEach { (unit, unitPos) ->
             val key = "unit_${unit.id}"
             val unitSize = labelSizes[key]
-            val unitHalfW = (unitSize?.width ?: 180) / 2f
+            val unitHalfW = (unitSize?.width ?: with(density) { 115.dp.roundToPx() }) / 2f
+            val unitLabelH = (unitSize?.height ?: with(density) { 26.dp.roundToPx() }).toFloat()
+            val vehicleHalfClearancePx = with(density) {
+                if (unit.vehicleType == MapVehicleType.MOTO) 22.dp.toPx() else 28.dp.toPx()
+            }
             Row(
                 modifier = Modifier
                     .onSizeChanged { labelSizes[key] = it }
                     .offset {
                         clampLabelOffset(
                             desiredX = unitPos.x - unitHalfW,
-                            desiredY = unitPos.y - 54f,
+                            desiredY = unitPos.y - vehicleHalfClearancePx - unitLabelH,
                             sizeKey = key,
                             fallbackWidthDp = 135.dp
                         )
@@ -1930,16 +1963,17 @@ private fun InteractiveCarrilloMapCanvas(
 private fun DrawScope.drawUberTopDownCar(
     center: Offset,
     bearingDegrees: Float,
-    isPrimary: Boolean
+    isPrimary: Boolean,
+    scale: Float = 2.5f
 ) {
-    val carW = if (isPrimary) 25f else 20f
-    val carH = if (isPrimary) 46f else 37f
+    val carW = (if (isPrimary) 24f else 19f) * scale
+    val carH = (if (isPrimary) 44f else 35f) * scale
     val halfW = carW / 2f
     val halfH = carH / 2f
 
     drawRoundRect(
         color = PureBlack.copy(alpha = 0.48f),
-        topLeft = Offset(center.x - halfW * 1.06f + 2.5f, center.y - halfH * 0.92f + 3.5f),
+        topLeft = Offset(center.x - halfW * 1.06f + 1.5f * scale, center.y - halfH * 0.92f + 2f * scale),
         size = Size(carW * 1.06f, carH * 0.98f),
         cornerRadius = CornerRadius(halfW * 0.8f, halfW * 0.8f)
     )
@@ -1957,7 +1991,7 @@ private fun DrawScope.drawUberTopDownCar(
             brush = Brush.verticalGradient(
                 colors = listOf(
                     Color.Transparent,
-                    Color(0xFFFEF08A).copy(alpha = if (isPrimary) 0.22f else 0.13f)
+                    Color(0xFFFEF08A).copy(alpha = if (isPrimary) 0.25f else 0.14f)
                 ),
                 startY = center.y - halfH * 1.95f,
                 endY = center.y - halfH * 0.84f
@@ -1969,13 +2003,13 @@ private fun DrawScope.drawUberTopDownCar(
             color = mirrorColor,
             topLeft = Offset(center.x - halfW * 1.26f, center.y - halfH * 0.34f),
             size = Size(halfW * 0.34f, carH * 0.10f),
-            cornerRadius = CornerRadius(3f, 3f)
+            cornerRadius = CornerRadius(1.5f * scale, 1.5f * scale)
         )
         drawRoundRect(
             color = mirrorColor,
             topLeft = Offset(center.x + halfW * 0.92f, center.y - halfH * 0.34f),
             size = Size(halfW * 0.34f, carH * 0.10f),
-            cornerRadius = CornerRadius(3f, 3f)
+            cornerRadius = CornerRadius(1.5f * scale, 1.5f * scale)
         )
 
         val bodyPath = Path().apply {
@@ -2004,21 +2038,21 @@ private fun DrawScope.drawUberTopDownCar(
         drawPath(
             path = bodyPath,
             color = if (isPrimary) BrandEmerald else Slate600,
-            style = Stroke(width = if (isPrimary) 2.2f else 1.4f)
+            style = Stroke(width = (if (isPrimary) 1.8f else 1.1f) * scale)
         )
 
         drawRoundRect(
             color = Slate900,
             topLeft = Offset(center.x - halfW * 0.74f, center.y - halfH * 0.44f),
             size = Size(carW * 0.74f, carH * 0.56f),
-            cornerRadius = CornerRadius(5.5f, 5.5f)
+            cornerRadius = CornerRadius(3.2f * scale, 3.2f * scale)
         )
 
         drawLine(
-            color = PureWhite.copy(alpha = 0.18f),
+            color = PureWhite.copy(alpha = 0.22f),
             start = Offset(center.x - halfW * 0.52f, center.y - halfH * 0.34f),
             end = Offset(center.x + halfW * 0.18f, center.y - halfH * 0.24f),
-            strokeWidth = 2.2f,
+            strokeWidth = 1.4f * scale,
             cap = StrokeCap.Round
         )
 
@@ -2026,21 +2060,21 @@ private fun DrawScope.drawUberTopDownCar(
             color = if (isPrimary) PureWhite else Color(0xFFF1F5F9),
             topLeft = Offset(center.x - halfW * 0.56f, center.y - halfH * 0.14f),
             size = Size(carW * 0.56f, carH * 0.28f),
-            cornerRadius = CornerRadius(4f, 4f)
+            cornerRadius = CornerRadius(2.4f * scale, 2.4f * scale)
         )
 
         drawLine(
             color = Slate500.copy(alpha = 0.28f),
             start = Offset(center.x - halfW * 0.42f, center.y - halfH * 0.82f),
             end = Offset(center.x - halfW * 0.54f, center.y - halfH * 0.48f),
-            strokeWidth = 1.2f,
+            strokeWidth = 0.9f * scale,
             cap = StrokeCap.Round
         )
         drawLine(
             color = Slate500.copy(alpha = 0.28f),
             start = Offset(center.x + halfW * 0.42f, center.y - halfH * 0.82f),
             end = Offset(center.x + halfW * 0.54f, center.y - halfH * 0.48f),
-            strokeWidth = 1.2f,
+            strokeWidth = 0.9f * scale,
             cap = StrokeCap.Round
         )
 
@@ -2049,7 +2083,7 @@ private fun DrawScope.drawUberTopDownCar(
                 color = BrandEmerald,
                 topLeft = Offset(center.x - halfW * 0.34f, center.y - halfH * 0.05f),
                 size = Size(carW * 0.34f, carH * 0.11f),
-                cornerRadius = CornerRadius(2.5f, 2.5f)
+                cornerRadius = CornerRadius(1.5f * scale, 1.5f * scale)
             )
         }
 
@@ -2057,44 +2091,45 @@ private fun DrawScope.drawUberTopDownCar(
             color = Color(0xFFFEF08A),
             topLeft = Offset(center.x - halfW * 0.72f, center.y - halfH * 0.94f),
             size = Size(carW * 0.22f, carH * 0.06f),
-            cornerRadius = CornerRadius(2f, 2f)
+            cornerRadius = CornerRadius(1.2f * scale, 1.2f * scale)
         )
         drawRoundRect(
             color = Color(0xFFFEF08A),
             topLeft = Offset(center.x + halfW * 0.28f, center.y - halfH * 0.94f),
             size = Size(carW * 0.22f, carH * 0.06f),
-            cornerRadius = CornerRadius(2f, 2f)
+            cornerRadius = CornerRadius(1.2f * scale, 1.2f * scale)
         )
 
         drawRoundRect(
             color = BrandRed,
             topLeft = Offset(center.x - halfW * 0.70f, center.y + halfH * 0.86f),
             size = Size(carW * 0.24f, carH * 0.055f),
-            cornerRadius = CornerRadius(2f, 2f)
+            cornerRadius = CornerRadius(1.2f * scale, 1.2f * scale)
         )
         drawRoundRect(
             color = BrandRed,
             topLeft = Offset(center.x + halfW * 0.22f, center.y + halfH * 0.86f),
             size = Size(carW * 0.24f, carH * 0.055f),
-            cornerRadius = CornerRadius(2f, 2f)
+            cornerRadius = CornerRadius(1.2f * scale, 1.2f * scale)
         )
     }
 }
 
 private fun DrawScope.drawDidiDeliveryMoto(
     center: Offset,
-    bearingDegrees: Float
+    bearingDegrees: Float,
+    scale: Float = 2.5f
 ) {
-    val motoW = 14f
-    val motoH = 30f
+    val motoW = 16f * scale
+    val motoH = 32f * scale
     val halfW = motoW / 2f
     val halfH = motoH / 2f
 
     drawRoundRect(
         color = PureBlack.copy(alpha = 0.42f),
-        topLeft = Offset(center.x - halfW + 1.5f, center.y - halfH + 2.5f),
+        topLeft = Offset(center.x - halfW + 1f * scale, center.y - halfH + 1.5f * scale),
         size = Size(motoW, motoH),
-        cornerRadius = CornerRadius(6f, 6f)
+        cornerRadius = CornerRadius(4f * scale, 4f * scale)
     )
 
     rotate(degrees = bearingDegrees, pivot = center) {
@@ -2107,20 +2142,20 @@ private fun DrawScope.drawDidiDeliveryMoto(
         }
         drawPath(
             path = beamPath,
-            color = BrandSkyTint.copy(alpha = 0.16f)
+            color = BrandSkyTint.copy(alpha = 0.20f)
         )
 
         drawRoundRect(
             color = Slate900,
-            topLeft = Offset(center.x - 2.5f, center.y - halfH),
-            size = Size(5f, 8f),
-            cornerRadius = CornerRadius(2f, 2f)
+            topLeft = Offset(center.x - 1.8f * scale, center.y - halfH),
+            size = Size(3.6f * scale, 7f * scale),
+            cornerRadius = CornerRadius(1.5f * scale, 1.5f * scale)
         )
         drawLine(
             color = Slate300,
             start = Offset(center.x - halfW * 1.15f, center.y - halfH * 0.55f),
             end = Offset(center.x + halfW * 1.15f, center.y - halfH * 0.55f),
-            strokeWidth = 2.6f,
+            strokeWidth = 2f * scale,
             cap = StrokeCap.Round
         )
 
@@ -2128,12 +2163,12 @@ private fun DrawScope.drawDidiDeliveryMoto(
             color = BrandBlue,
             topLeft = Offset(center.x - halfW * 0.65f, center.y - halfH * 0.60f),
             size = Size(motoW * 0.65f, motoH * 0.72f),
-            cornerRadius = CornerRadius(4f, 4f)
+            cornerRadius = CornerRadius(3f * scale, 3f * scale)
         )
 
         drawCircle(
             color = PureWhite,
-            radius = 4.6f,
+            radius = 3.8f * scale,
             center = Offset(center.x, center.y - halfH * 0.16f)
         )
 
@@ -2141,14 +2176,14 @@ private fun DrawScope.drawDidiDeliveryMoto(
             color = BrandEmerald,
             topLeft = Offset(center.x - halfW * 0.88f, center.y + halfH * 0.14f),
             size = Size(motoW * 0.88f, motoH * 0.38f),
-            cornerRadius = CornerRadius(3.5f, 3.5f)
+            cornerRadius = CornerRadius(2.5f * scale, 2.5f * scale)
         )
         drawRoundRect(
             color = PureWhite,
             topLeft = Offset(center.x - halfW * 0.88f, center.y + halfH * 0.14f),
             size = Size(motoW * 0.88f, motoH * 0.38f),
-            cornerRadius = CornerRadius(3.5f, 3.5f),
-            style = Stroke(width = 1.2f)
+            cornerRadius = CornerRadius(2.5f * scale, 2.5f * scale),
+            style = Stroke(width = 1f * scale)
         )
     }
 }
