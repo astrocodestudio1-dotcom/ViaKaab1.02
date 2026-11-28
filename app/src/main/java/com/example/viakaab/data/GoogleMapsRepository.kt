@@ -48,49 +48,81 @@ class GoogleMapsRepository {
         CarrilloLandmark("Chetumal", "Chetumal, Quintana Roo", LatLng(18.5141, -88.3038))
     )
 
+    private fun configuredApiKey(): String? {
+        val key = BuildConfig.MAPS_API_KEY.trim().trim('"').trim()
+        return key.takeIf {
+            it.isNotEmpty() &&
+                !it.startsWith("YOUR_", ignoreCase = true) &&
+                !it.equals("null", ignoreCase = true)
+        }
+    }
+
     suspend fun geocodeAddress(query: String): GeocodeResult = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.MAPS_API_KEY
-        if (apiKey.isNotBlank() && !apiKey.startsWith("YOUR_")) {
+        val trimmedQuery = query.trim()
+        val apiKey = configuredApiKey()
+        if (apiKey != null && trimmedQuery.isNotEmpty()) {
             try {
-                val encodedQuery = URLEncoder.encode("$query, Quintana Roo, México", "UTF-8")
-                val url = "https://maps.googleapis.com/maps/api/geocode/json?address=$encodedQuery&key=$apiKey"
+                val lower = trimmedQuery.lowercase()
+                val scopedQuery = if (
+                    "carrillo" in lower ||
+                    "tulum" in lower ||
+                    "chetumal" in lower ||
+                    "playa" in lower ||
+                    "cancun" in lower ||
+                    "cancún" in lower ||
+                    "quintana roo" in lower
+                ) {
+                    "$trimmedQuery, Quintana Roo, México"
+                } else {
+                    "$trimmedQuery, Felipe Carrillo Puerto, Quintana Roo, México"
+                }
+                val encodedQuery = URLEncoder.encode(scopedQuery, "UTF-8")
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val url = "https://maps.googleapis.com/maps/api/geocode/json" +
+                    "?address=$encodedQuery&language=es&region=mx&key=$encodedKey"
                 val request = Request.Builder().url(url).build()
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     val json = JSONObject(body)
-                    val results = json.optJSONArray("results")
-                    if (results != null && results.length() > 0) {
-                        val first = results.getJSONObject(0)
-                        val formatted = first.optString("formatted_address", query)
-                        val location = first.getJSONObject("geometry").getJSONObject("location")
-                        return@withContext GeocodeResult(
-                            lat = location.getDouble("lat"),
-                            lng = location.getDouble("lng"),
-                            formattedAddress = formatted
-                        )
+                    if (json.optString("status") == "OK") {
+                        val results = json.optJSONArray("results")
+                        if (results != null && results.length() > 0) {
+                            val first = results.getJSONObject(0)
+                            val formatted = first.optString("formatted_address", trimmedQuery)
+                            val location = first.getJSONObject("geometry").getJSONObject("location")
+                            return@withContext GeocodeResult(
+                                lat = location.getDouble("lat"),
+                                lng = location.getDouble("lng"),
+                                formattedAddress = formatted
+                            )
+                        }
                     }
                 }
             } catch (_: Exception) {
                 // Fall back to local Felipe Carrillo Puerto landmarks
             }
         }
-        val fallback = getCoordinatesForLandmark(query.lowercase())
-        GeocodeResult(fallback.latitude, fallback.longitude, query)
+        val fallback = getCoordinatesForLandmark(trimmedQuery.lowercase())
+        GeocodeResult(fallback.latitude, fallback.longitude, trimmedQuery.ifEmpty { query })
     }
 
     suspend fun reverseGeocode(lat: Double, lng: Double): String = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.MAPS_API_KEY
-        if (apiKey.isNotBlank() && !apiKey.startsWith("YOUR_")) {
+        val apiKey = configuredApiKey()
+        if (apiKey != null) {
             try {
-                val url = "https://maps.googleapis.com/maps/api/geocode/json?latlng=$lat,$lng&key=$apiKey"
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val url = "https://maps.googleapis.com/maps/api/geocode/json" +
+                    "?latlng=$lat,$lng&language=es&key=$encodedKey"
                 val request = Request.Builder().url(url).build()
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
                     val json = JSONObject(body)
-                    val results = json.optJSONArray("results")
-                    if (results != null && results.length() > 0) {
-                        return@withContext results.getJSONObject(0)
-                            .optString("formatted_address", "Ubicación GPS")
+                    if (json.optString("status") == "OK") {
+                        val results = json.optJSONArray("results")
+                        if (results != null && results.length() > 0) {
+                            return@withContext results.getJSONObject(0)
+                                .optString("formatted_address", "Ubicación GPS")
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -174,8 +206,7 @@ class GoogleMapsRepository {
 
     suspend fun fetchStreetRoute(origin: LatLng, destination: LatLng): StreetNavigationRoute =
         withContext(Dispatchers.IO) {
-            val apiKey = BuildConfig.MAPS_API_KEY.trim()
-            if (apiKey.isNotEmpty() && !apiKey.startsWith("YOUR_", ignoreCase = true)) {
+            configuredApiKey()?.let { apiKey ->
                 fetchGoogleDirectionsRoute(origin, destination, apiKey)?.let { return@withContext it }
             }
             fetchOsrmRoute(origin, destination)?.let { return@withContext it }

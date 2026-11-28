@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -110,6 +111,7 @@ import com.example.viakaab.ui.theme.Slate950
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.MapView
+import com.google.android.gms.maps.MapsInitializer
 import com.google.android.gms.maps.model.BitmapDescriptor
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
@@ -169,7 +171,7 @@ private const val UBER_DARK_MAP_STYLE_JSON = """
 
 fun hasConfiguredGoogleMapsKey(context: Context? = null): Boolean {
     fun isValidKey(raw: String?): Boolean {
-        val key = raw?.trim().orEmpty()
+        val key = raw?.trim()?.trim('"')?.trim().orEmpty()
         return key.isNotEmpty() &&
             !key.startsWith("YOUR_", ignoreCase = true) &&
             !key.equals("null", ignoreCase = true)
@@ -191,24 +193,86 @@ fun hasConfiguredGoogleMapsKey(context: Context? = null): Boolean {
 @Composable
 fun rememberMapViewWithLifecycle(): MapView {
     val context = LocalContext.current
-    val mapView = remember { MapView(context) }
+    val mapView = remember(context) {
+        runCatching {
+            MapsInitializer.initialize(context.applicationContext, MapsInitializer.Renderer.LATEST) {}
+        }
+        MapView(context)
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     DisposableEffect(lifecycle, mapView) {
+        var created = false
+        var started = false
+        var resumed = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_CREATE -> mapView.onCreate(Bundle())
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
+                Lifecycle.Event.ON_CREATE -> if (!created) {
+                    runCatching { mapView.onCreate(Bundle()) }
+                    created = true
+                }
+                Lifecycle.Event.ON_START -> if (!started) {
+                    if (!created) {
+                        runCatching { mapView.onCreate(Bundle()) }
+                        created = true
+                    }
+                    runCatching { mapView.onStart() }
+                    started = true
+                }
+                Lifecycle.Event.ON_RESUME -> if (!resumed) {
+                    if (!created) {
+                        runCatching { mapView.onCreate(Bundle()) }
+                        created = true
+                    }
+                    if (!started) {
+                        runCatching { mapView.onStart() }
+                        started = true
+                    }
+                    runCatching { mapView.onResume() }
+                    resumed = true
+                }
+                Lifecycle.Event.ON_PAUSE -> if (resumed) {
+                    runCatching { mapView.onPause() }
+                    resumed = false
+                }
+                Lifecycle.Event.ON_STOP -> if (started) {
+                    if (resumed) {
+                        runCatching { mapView.onPause() }
+                        resumed = false
+                    }
+                    runCatching { mapView.onStop() }
+                    started = false
+                }
+                Lifecycle.Event.ON_DESTROY -> if (created) {
+                    if (resumed) {
+                        runCatching { mapView.onPause() }
+                        resumed = false
+                    }
+                    if (started) {
+                        runCatching { mapView.onStop() }
+                        started = false
+                    }
+                    runCatching { mapView.onDestroy() }
+                    created = false
+                }
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            if (resumed) {
+                runCatching { mapView.onPause() }
+                resumed = false
+            }
+            if (started) {
+                runCatching { mapView.onStop() }
+                started = false
+            }
+            if (created) {
+                runCatching { mapView.onDestroy() }
+                created = false
+            }
         }
     }
     return mapView
@@ -960,6 +1024,8 @@ fun ViaKaabInteractiveMap(
             }
         }
 
+        val latestOnMapTap by rememberUpdatedState(onMapTap)
+
         Box(modifier = modifier.fillMaxSize()) {
             AndroidView(
                 factory = {
@@ -971,6 +1037,7 @@ fun ViaKaabInteractiveMap(
                             gMap.isBuildingsEnabled = true
                             gMap.uiSettings.isMapToolbarEnabled = false
                             gMap.uiSettings.isCompassEnabled = false
+                            gMap.uiSettings.isMyLocationButtonEnabled = false
                             googleMapRef = gMap
                             onGoogleMapReady?.invoke(gMap)
                             gMap.moveCamera(
@@ -982,10 +1049,8 @@ fun ViaKaabInteractiveMap(
                                         .build()
                                 )
                             )
-                            if (onMapTap != null) {
-                                gMap.setOnMapClickListener { latLng ->
-                                    onMapTap(latLng)
-                                }
+                            gMap.setOnMapClickListener { latLng ->
+                                latestOnMapTap?.invoke(latLng)
                             }
                         }
                     }
@@ -1134,32 +1199,13 @@ private object MapTileRepository {
 
         return try {
             withContext(Dispatchers.IO) {
-                val diskDir = File(context.cacheDir, "viakaab_tiles_v1")
+                val diskDir = File(context.cacheDir, "viakaab_tiles_v2")
                 if (!diskDir.exists()) diskDir.mkdirs()
-                val cartoFile = File(diskDir, "${key}_carto.png")
                 val osmFile = File(diskDir, "${key}_osm.png")
 
-                if (cartoFile.exists() && cartoFile.length() > 120L) {
-                    BitmapFactory.decodeFile(cartoFile.absolutePath)?.let { bmp ->
-                        memoryCache.put(key, CachedMapTile(bmp.asImageBitmap(), isLightOsm = false))
-                        return@withContext true
-                    }
-                }
                 if (osmFile.exists() && osmFile.length() > 120L) {
                     BitmapFactory.decodeFile(osmFile.absolutePath)?.let { bmp ->
                         memoryCache.put(key, CachedMapTile(bmp.asImageBitmap(), isLightOsm = true))
-                        return@withContext true
-                    }
-                }
-
-                val subdomain = listOf("a", "b", "c", "d")[((x + y) and 3)]
-                val cartoUrl = "https://$subdomain.basemaps.cartocdn.com/dark_all/$zoom/$x/$y@2x.png"
-                val cartoBytes = downloadBytes(cartoUrl)
-                if (cartoBytes != null) {
-                    val bmp = BitmapFactory.decodeByteArray(cartoBytes, 0, cartoBytes.size)
-                    if (bmp != null) {
-                        runCatching { cartoFile.writeBytes(cartoBytes) }
-                        memoryCache.put(key, CachedMapTile(bmp.asImageBitmap(), isLightOsm = false))
                         return@withContext true
                     }
                 }
@@ -1871,7 +1917,7 @@ private fun InteractiveCarrilloMapCanvas(
 
         // Discreet map attribution cleanly above bottom overlay
         Text(
-            text = "© OpenStreetMap · CARTO",
+            text = "© OpenStreetMap",
             color = Slate400.copy(alpha = 0.72f),
             fontSize = 9.sp,
             modifier = Modifier

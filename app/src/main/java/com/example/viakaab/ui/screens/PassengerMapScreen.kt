@@ -370,7 +370,7 @@ fun PassengerMapScreen(
             .imePadding()
     ) {
         ViaKaabInteractiveMap(
-            pickupLatLng = liveTrip?.let { LatLng(it.pickupLat, it.pickupLng) } ?: uiState.userLatLng,
+            pickupLatLng = liveTrip?.let { LatLng(it.pickupLat, it.pickupLng) } ?: uiState.effectivePickupLatLng,
             pickupTitle = if (liveTrip != null) {
                 liveTrip.origin.take(26)
             } else if (uiState.isUsingRealTimeLocation) {

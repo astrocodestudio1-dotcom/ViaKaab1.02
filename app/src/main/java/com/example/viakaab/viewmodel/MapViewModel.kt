@@ -49,6 +49,7 @@ data class PassengerMapUiState(
     val fareOfferText: String = "",
     val assistanceNote: String = "",
     val userLatLng: LatLng = LatLng(19.5775, -88.0453),
+    val customPickupLatLng: LatLng? = null,
     val destinationLatLng: LatLng? = null,
     val destinationMarkerTitle: String = "",
     val estimatedDistanceKm: Double? = null,
@@ -57,7 +58,14 @@ data class PassengerMapUiState(
     val activeLiveTrip: ActiveLiveTrip? = null,
     val isLiveTripPanelExpanded: Boolean = false,
     val toastMessage: String? = null
-)
+) {
+    val effectivePickupLatLng: LatLng
+        get() = if (!isUsingRealTimeLocation && customPickupLatLng != null) {
+            customPickupLatLng
+        } else {
+            userLatLng
+        }
+}
 
 data class DriverMapUiState(
     val isOnline: Boolean = true,
@@ -277,6 +285,7 @@ class MapViewModel(
     val onlineUnits: StateFlow<List<OnlineMapUnit>> = _onlineUnits.asStateFlow()
 
     private var geocodeJob: Job? = null
+    private var pickupGeocodeJob: Job? = null
     private var driverRouteJob: Job? = null
     private var passengerRouteJob: Job? = null
 
@@ -346,23 +355,57 @@ class MapViewModel(
     }
 
     fun updatePickup(value: String) {
+        pickupGeocodeJob?.cancel()
         _passengerState.update {
             it.copy(
                 pickupText = value,
-                isUsingRealTimeLocation = false
+                isUsingRealTimeLocation = false,
+                customPickupLatLng = if (value.trim().isEmpty()) null else it.customPickupLatLng
             )
+        }
+        val trimmed = value.trim()
+        if (trimmed.length >= 4) {
+            pickupGeocodeJob = viewModelScope.launch {
+                delay(400)
+                val result = mapsRepository.geocodeAddress(trimmed)
+                val resolvedPickup = LatLng(result.lat, result.lng)
+                var destToRoute: LatLng? = null
+                _passengerState.update { state ->
+                    if (state.isUsingRealTimeLocation) return@update state
+                    val dest = state.destinationLatLng
+                    destToRoute = dest
+                    val distKm = dest?.let { mapsRepository.calculateDistanceKm(resolvedPickup, it) }
+                    val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+                    state.copy(
+                        customPickupLatLng = resolvedPickup,
+                        estimatedDistanceKm = distKm ?: state.estimatedDistanceKm,
+                        suggestedFareMxn = suggested ?: state.suggestedFareMxn
+                    )
+                }
+                destToRoute?.let { refreshPassengerStreetRoute(resolvedPickup, it) }
+            }
         }
     }
 
     fun resetPickupToRealTimeGps() {
+        pickupGeocodeJob?.cancel()
         val current = _passengerState.value.userLatLng
-        _passengerState.update {
-            it.copy(
+        var destToRoute: LatLng? = null
+        _passengerState.update { state ->
+            val dest = state.destinationLatLng
+            destToRoute = dest
+            val distKm = dest?.let { mapsRepository.calculateDistanceKm(current, it) }
+            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+            state.copy(
                 isUsingRealTimeLocation = true,
+                customPickupLatLng = null,
                 pickupText = "Ubicación actual en tiempo real (GPS)",
+                estimatedDistanceKm = distKm,
+                suggestedFareMxn = suggested,
                 toastMessage = "Recogida vinculada a tu ubicación GPS en tiempo real"
             )
         }
+        destToRoute?.let { refreshPassengerStreetRoute(current, it) }
         viewModelScope.launch {
             val address = mapsRepository.reverseGeocode(current.latitude, current.longitude)
             _passengerState.update { state ->
@@ -384,7 +427,7 @@ class MapViewModel(
                 delay(350)
                 val result = mapsRepository.geocodeAddress(trimmed)
                 val destLatLng = LatLng(result.lat, result.lng)
-                val origin = _passengerState.value.userLatLng
+                val origin = _passengerState.value.effectivePickupLatLng
                 val distKm = mapsRepository.calculateDistanceKm(origin, destLatLng)
                 val suggested = mapsRepository.suggestFareMxn(distKm, _passengerState.value.selectedMode)
                 _passengerState.update {
@@ -413,7 +456,7 @@ class MapViewModel(
 
     fun selectQuickLandmark(landmark: CarrilloLandmark) {
         geocodeJob?.cancel()
-        val origin = _passengerState.value.userLatLng
+        val origin = _passengerState.value.effectivePickupLatLng
         val distKm = mapsRepository.calculateDistanceKm(origin, landmark.latLng)
         val suggested = mapsRepository.suggestFareMxn(distKm, _passengerState.value.selectedMode)
         _passengerState.update {
@@ -449,17 +492,26 @@ class MapViewModel(
         val latLng = LatLng(lat, lng)
         val timeNow = SimpleDateFormat("HH:mm:ss", Locale.forLanguageTag("es-MX")).format(Date())
         _passengerState.update { state ->
-            val dist = state.destinationLatLng?.let { mapsRepository.calculateDistanceKm(latLng, it) }
+            val origin = if (!state.isUsingRealTimeLocation && state.customPickupLatLng != null) {
+                state.customPickupLatLng
+            } else {
+                latLng
+            }
+            val dist = state.destinationLatLng?.let { mapsRepository.calculateDistanceKm(origin, it) }
             val updatedLive = state.activeLiveTrip?.let { trip ->
                 val remainingKm = mapsRepository.calculateDistanceKm(
                     latLng,
                     LatLng(trip.destLat, trip.destLng)
                 )
                 val eta = (remainingKm * 2.5).roundToInt().coerceAtLeast(1)
-                if (trip.phase == LiveTripPhase.IN_PROGRESS) {
-                    trip.copy(driverLat = lat, driverLng = lng, etaMinutes = eta)
-                } else {
-                    trip.copy(pickupLat = lat, pickupLng = lng)
+                when {
+                    trip.phase == LiveTripPhase.SEARCHING &&
+                        state.isUsingRealTimeLocation &&
+                        trip.mode != ServiceMode.DELIVERY ->
+                        trip.copy(pickupLat = lat, pickupLng = lng)
+                    trip.phase == LiveTripPhase.IN_PROGRESS && trip.mode != ServiceMode.DELIVERY ->
+                        trip.copy(driverLat = lat, driverLng = lng, etaMinutes = eta)
+                    else -> trip
                 }
             }
             state.copy(
@@ -646,7 +698,7 @@ class MapViewModel(
     }
 
     fun onMapTapped(latLng: LatLng) {
-        val origin = _passengerState.value.userLatLng
+        val origin = _passengerState.value.effectivePickupLatLng
         val distKm = mapsRepository.calculateDistanceKm(origin, latLng)
         val suggested = mapsRepository.suggestFareMxn(distKm, _passengerState.value.selectedMode)
         _passengerState.update {
@@ -670,6 +722,7 @@ class MapViewModel(
 
     fun publishTripOffer() {
         val state = _passengerState.value
+        val originLatLng = state.effectivePickupLatLng
         val originName = state.pickupText.ifBlank { "Ubicación actual en tiempo real" }
         sessionRepository.addTripRequest(
             origin = originName,
@@ -682,7 +735,7 @@ class MapViewModel(
         val parsedFare = state.fareOfferText.toIntOrNull() ?: (state.suggestedFareMxn ?: 25)
         val passengerName = sessionRepository.session.value.effectiveDisplayName
         val distKmValue = state.estimatedDistanceKm
-            ?: mapsRepository.calculateDistanceKm(state.userLatLng, destLatLng)
+            ?: mapsRepository.calculateDistanceKm(originLatLng, destLatLng)
         val distLabel = "${"%.1f".format(distKmValue)} km"
         val tripId = "req_${System.currentTimeMillis()}"
         val isDelivery = state.selectedMode == ServiceMode.DELIVERY
@@ -701,8 +754,8 @@ class MapViewModel(
             fareMxn = parsedFare,
             passengerName = passengerName,
             distanceKm = distLabel,
-            startLat = state.userLatLng.latitude,
-            startLng = state.userLatLng.longitude,
+            startLat = originLatLng.latitude,
+            startLng = originLatLng.longitude,
             endLat = destLatLng.latitude,
             endLng = destLatLng.longitude,
             serviceTypeLabel = state.selectedMode.label,
@@ -721,8 +774,8 @@ class MapViewModel(
             id = tripId,
             origin = originName,
             destination = state.destinationText,
-            pickupLat = state.userLatLng.latitude,
-            pickupLng = state.userLatLng.longitude,
+            pickupLat = originLatLng.latitude,
+            pickupLng = originLatLng.longitude,
             destLat = destLatLng.latitude,
             destLng = destLatLng.longitude,
             fareMxn = parsedFare,
@@ -730,8 +783,8 @@ class MapViewModel(
             driverName = "Buscando conductor",
             vehicleSummary = "Unidades en Felipe Carrillo Puerto",
             phase = LiveTripPhase.SEARCHING,
-            driverLat = state.userLatLng.latitude,
-            driverLng = state.userLatLng.longitude,
+            driverLat = originLatLng.latitude,
+            driverLng = originLatLng.longitude,
             etaMinutes = (distKmValue * 2.5).roundToInt().coerceAtLeast(2),
             pickupCode = pickupPin,
             deliveryCode = deliveryPin
@@ -761,7 +814,7 @@ class MapViewModel(
                 toastMessage = "¡Oferta publicada! Sigue tu viaje en tiempo real."
             )
         }
-        refreshPassengerStreetRoute(state.userLatLng, destLatLng)
+        refreshPassengerStreetRoute(originLatLng, destLatLng)
     }
 
     fun publishStoreDeliveryOrder(
@@ -785,9 +838,26 @@ class MapViewModel(
             mode = ServiceMode.DELIVERY
         )
 
-        val currentDestLatLng = _passengerState.value.userLatLng
+        val currentGpsLabel = _passengerState.value.pickupText.removePrefix("En vivo: ").trim()
+        val isUsingLiveGpsAddress = _passengerState.value.hasGpsFix &&
+            cleanDest.equals(currentGpsLabel, ignoreCase = true)
+        val initialDestLatLng = if (isUsingLiveGpsAddress) {
+            _passengerState.value.userLatLng
+        } else {
+            val lowerDest = cleanDest.lowercase()
+            if (
+                "tecnm" in lowerDest || "tecnologico" in lowerDest || "tecnológico" in lowerDest ||
+                "hospital" in lowerDest || "mercado" in lowerDest || "zapata" in lowerDest ||
+                "cbtis" in lowerDest || "ado" in lowerDest || "terminal" in lowerDest ||
+                "centro" in lowerDest
+            ) {
+                mapsRepository.getCoordinatesForLandmark(lowerDest)
+            } else {
+                _passengerState.value.userLatLng
+            }
+        }
         val storeLatLng = LatLng(commerce.lat, commerce.lng)
-        val distKmValue = mapsRepository.calculateDistanceKm(storeLatLng, currentDestLatLng)
+        val distKmValue = mapsRepository.calculateDistanceKm(storeLatLng, initialDestLatLng)
             .coerceAtLeast(0.6)
         val distLabel = "${"%.1f".format(distKmValue)} km"
         val tripId = "eats_${System.currentTimeMillis()}"
@@ -810,8 +880,8 @@ class MapViewModel(
             distanceKm = distLabel,
             startLat = commerce.lat,
             startLng = commerce.lng,
-            endLat = currentDestLatLng.latitude,
-            endLng = currentDestLatLng.longitude,
+            endLat = initialDestLatLng.latitude,
+            endLng = initialDestLatLng.longitude,
             serviceTypeLabel = "${commerce.category.label} · ViaKaab Eats",
             requestCategory = reqCat,
             orderDetails = "$itemsSummary$noteSuffix",
@@ -826,8 +896,8 @@ class MapViewModel(
             destination = cleanDest,
             pickupLat = commerce.lat,
             pickupLng = commerce.lng,
-            destLat = currentDestLatLng.latitude,
-            destLng = currentDestLatLng.longitude,
+            destLat = initialDestLatLng.latitude,
+            destLng = initialDestLatLng.longitude,
             fareMxn = totalMxn,
             mode = ServiceMode.DELIVERY,
             driverName = "Buscando repartidor",
@@ -861,10 +931,12 @@ class MapViewModel(
             it.copy(
                 selectedMode = ServiceMode.DELIVERY,
                 isUsingRealTimeLocation = false,
+                customPickupLatLng = storeLatLng,
                 pickupText = storeOrigin,
                 destinationText = cleanDest,
-                destinationLatLng = currentDestLatLng,
+                destinationLatLng = initialDestLatLng,
                 destinationMarkerTitle = "Entrega: $cleanDest",
+                estimatedDistanceKm = distKmValue,
                 packageDetailsText = "$itemsSummary$noteSuffix",
                 fareOfferText = totalMxn.toString(),
                 assistanceNote = "Pedido ${commerce.name}: $itemsSummary",
@@ -873,7 +945,56 @@ class MapViewModel(
                 toastMessage = "¡Pedido enviado a ${commerce.name}! Tu código de entrega es $deliveryPin"
             )
         }
-        refreshPassengerStreetRoute(storeLatLng, currentDestLatLng)
+        refreshPassengerStreetRoute(storeLatLng, initialDestLatLng)
+
+        if (!isUsingLiveGpsAddress) {
+            viewModelScope.launch {
+                val geocoded = mapsRepository.geocodeAddress(cleanDest)
+                val resolvedLatLng = LatLng(geocoded.lat, geocoded.lng)
+                if (mapsRepository.calculateDistanceMeters(initialDestLatLng, resolvedLatLng) > 15.0) {
+                    val resolvedDistKm = mapsRepository.calculateDistanceKm(storeLatLng, resolvedLatLng)
+                        .coerceAtLeast(0.6)
+                    val resolvedDistLabel = "${"%.1f".format(resolvedDistKm)} km"
+                    val resolvedEta = (resolvedDistKm * 3.0).roundToInt().coerceIn(8, 30)
+
+                    _driverState.update { dState ->
+                        dState.copy(
+                            requestQueue = dState.requestQueue.map { req ->
+                                if (req.id == tripId) {
+                                    req.copy(
+                                        endLat = resolvedLatLng.latitude,
+                                        endLng = resolvedLatLng.longitude,
+                                        distanceKm = resolvedDistLabel
+                                    )
+                                } else {
+                                    req
+                                }
+                            }
+                        )
+                    }
+                    refreshDriverPreviewRoute()
+
+                    _passengerState.update { pState ->
+                        val active = pState.activeLiveTrip
+                        if (active != null && active.id == tripId) {
+                            pState.copy(
+                                destinationLatLng = resolvedLatLng,
+                                destinationMarkerTitle = "Entrega: ${geocoded.formattedAddress}",
+                                estimatedDistanceKm = resolvedDistKm,
+                                activeLiveTrip = active.copy(
+                                    destLat = resolvedLatLng.latitude,
+                                    destLng = resolvedLatLng.longitude,
+                                    etaMinutes = resolvedEta
+                                )
+                            )
+                        } else {
+                            pState
+                        }
+                    }
+                    refreshPassengerStreetRoute(storeLatLng, resolvedLatLng)
+                }
+            }
+        }
     }
 
     fun setLiveTripPanelExpanded(expanded: Boolean) {
@@ -885,6 +1006,9 @@ class MapViewModel(
             it.copy(
                 activeLiveTrip = null,
                 isLiveTripPanelExpanded = false,
+                isUsingRealTimeLocation = true,
+                customPickupLatLng = null,
+                pickupText = "Ubicación actual en tiempo real (GPS)",
                 destinationText = "",
                 fareOfferText = "",
                 packageDetailsText = "",
