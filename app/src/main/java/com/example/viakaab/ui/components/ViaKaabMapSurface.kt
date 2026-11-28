@@ -1176,13 +1176,13 @@ private object MapTileRepository {
     private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
     private val recentFailureAtMs = ConcurrentHashMap<String, Long>()
 
-    // Dark-mode inversion color matrix for fallback standard OpenStreetMap tiles
+    // Luminance-based Google Maps Night palette (#1D252D land, #252F34 parks, crisp #CDD3DB street labels — zero purple blobs)
     val osmDarkColorFilter: ColorFilter = ColorFilter.colorMatrix(
         ColorMatrix(
             floatArrayOf(
-                -0.82f, 0f, 0f, 0f, 222f,
-                0f, -0.82f, 0f, 0f, 228f,
-                0f, 0f, -0.76f, 0f, 238f,
+                -0.25f, -0.49f, -0.10f, 0f, 230f,
+                -0.26f, -0.45f, -0.12f, 0f, 236f,
+                -0.24f, -0.50f, -0.09f, 0f, 244f,
                 0f, 0f, 0f, 1f, 0f
             )
         )
