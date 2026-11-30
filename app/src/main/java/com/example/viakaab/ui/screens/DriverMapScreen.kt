@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Looper
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -123,10 +124,15 @@ import com.example.viakaab.model.DriverFeedFilter
 import com.example.viakaab.model.DriverRequestCategory
 import com.example.viakaab.model.DriverRideRequest
 import com.example.viakaab.model.DriverTripStage
+import com.example.viakaab.model.LocationState
+import com.example.viakaab.model.MapSheetState
 import com.example.viakaab.model.UserRole
+import com.example.viakaab.model.ViaKaabModal
 import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.ui.components.SafetyAndSosDialog
 import com.example.viakaab.ui.components.ViaKaabInteractiveMap
+import com.example.viakaab.util.ValidationResult
+import com.example.viakaab.util.ViaKaabValidation
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandRed
@@ -159,6 +165,8 @@ fun DriverMapScreen(
 ) {
     val context = LocalContext.current
     val session by mapViewModel.session.collectAsStateWithLifecycle()
+    val globalState by mapViewModel.appStore.state.collectAsStateWithLifecycle()
+    val walletBalanceMxn by mapViewModel.walletBalanceMxn.collectAsStateWithLifecycle()
     val driverState by mapViewModel.driverState.collectAsStateWithLifecycle()
     val onlineUnits by mapViewModel.onlineUnits.collectAsStateWithLifecycle()
     val supportPhone by mapViewModel.supportPhone.collectAsStateWithLifecycle()
@@ -179,19 +187,34 @@ fun DriverMapScreen(
     }
 
     fun fetchDriverLocation() {
-        if (!hasLocationPermission) return
-        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
-            if (location != null) {
-                val bearing = if (location.hasBearing()) location.bearing else null
-                mapViewModel.onDriverLocationResolved(location.latitude, location.longitude, bearing)
-                googleMapRef?.animateCamera(
-                    CameraUpdateFactory.newLatLngZoom(
-                        LatLng(location.latitude, location.longitude),
-                        15.6f
-                    )
-                )
-            }
+        if (!hasLocationPermission) {
+            mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
+            return
         }
+        fusedLocationClient.lastLocation
+            .addOnSuccessListener { location ->
+                if (location != null) {
+                    val bearing = if (location.hasBearing()) location.bearing else null
+                    val accuracy = if (location.hasAccuracy()) location.accuracy else null
+                    mapViewModel.onDriverLocationResolved(
+                        lat = location.latitude,
+                        lng = location.longitude,
+                        gpsBearing = bearing,
+                        accuracyMeters = accuracy
+                    )
+                    googleMapRef?.animateCamera(
+                        CameraUpdateFactory.newLatLngZoom(
+                            LatLng(location.latitude, location.longitude),
+                            15.6f
+                        )
+                    )
+                } else {
+                    mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
+                }
+            }
+            .addOnFailureListener {
+                mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
+            }
     }
 
     DisposableEffect(hasLocationPermission) {
@@ -205,7 +228,13 @@ fun DriverMapScreen(
                 override fun onLocationResult(result: LocationResult) {
                     val loc = result.lastLocation ?: return
                     val bearing = if (loc.hasBearing()) loc.bearing else null
-                    mapViewModel.onDriverLocationResolved(loc.latitude, loc.longitude, bearing)
+                    val accuracy = if (loc.hasAccuracy()) loc.accuracy else null
+                    mapViewModel.onDriverLocationResolved(
+                        lat = loc.latitude,
+                        lng = loc.longitude,
+                        gpsBearing = bearing,
+                        accuracyMeters = accuracy
+                    )
                 }
             }
             runCatching {
@@ -228,51 +257,51 @@ fun DriverMapScreen(
         if (granted) {
             runCatching { googleMapRef?.isMyLocationEnabled = true }
             fetchDriverLocation()
+        } else {
+            mapViewModel.onDriverLocationUnavailable(permissionDenied = true)
         }
     }
 
-    var showAcceptDialog by rememberSaveable { mutableStateOf(false) }
-    var showCounterDialog by rememberSaveable { mutableStateOf(false) }
-    var showSosDialog by rememberSaveable { mutableStateOf(false) }
-    var showQuickRoleDialog by rememberSaveable { mutableStateOf(false) }
-    var showPickupCodeDialog by rememberSaveable { mutableStateOf(false) }
-    var showDeliveryCodeDialog by rememberSaveable { mutableStateOf(false) }
     var verificationCodeInput by rememberSaveable { mutableStateOf("") }
     var verificationCodeError by rememberSaveable { mutableStateOf<String?>(null) }
     var revealTestCodeHint by rememberSaveable { mutableStateOf(false) }
-    var isFloatingMinimized by rememberSaveable { mutableStateOf(false) }
     var counterAmount by rememberSaveable { mutableStateOf("") }
+    var counterOfferError by rememberSaveable { mutableStateOf<String?>(null) }
     var floatBubbleOffsetX by remember { mutableFloatStateOf(0f) }
     var floatBubbleOffsetY by remember { mutableFloatStateOf(0f) }
     var floatCardOffsetY by remember { mutableFloatStateOf(0f) }
     var recenterTrigger by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(
-        showAcceptDialog,
-        showCounterDialog,
-        showSosDialog,
-        showQuickRoleDialog,
-        showPickupCodeDialog,
-        showDeliveryCodeDialog
-    ) {
-        mapViewModel.setDriverAutoRefreshPaused(
-            showAcceptDialog ||
-                showCounterDialog ||
-                showSosDialog ||
-                showQuickRoleDialog ||
-                showPickupCodeDialog ||
-                showDeliveryCodeDialog
-        )
+    val activeModal = globalState.activeModal
+    val isFloatingMinimized = globalState.activeSheet == MapSheetState.MINIMIZED
+    val ratingTarget = driverState.pendingPassengerRatingTarget
+
+    LaunchedEffect(activeModal, ratingTarget) {
+        mapViewModel.setDriverAutoRefreshPaused(activeModal != null || ratingTarget != null)
     }
 
     DisposableEffect(Unit) {
         onDispose {
             mapViewModel.setDriverAutoRefreshPaused(false)
+            mapViewModel.appStore.dismissModal()
+        }
+    }
+
+    BackHandler(enabled = activeModal != null || ratingTarget != null || isFloatingMinimized) {
+        when {
+            ratingTarget != null -> mapViewModel.dismissPassengerRating()
+            activeModal != null -> mapViewModel.appStore.dismissModal()
+            isFloatingMinimized -> {
+                floatBubbleOffsetX = 0f
+                floatBubbleOffsetY = 0f
+                mapViewModel.appStore.setSheetState(MapSheetState.EXPANDED)
+            }
         }
     }
 
     LaunchedEffect(Unit) {
         if (!hasLocationPermission) {
+            mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
             permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
         } else {
             fetchDriverLocation()
@@ -306,20 +335,20 @@ fun DriverMapScreen(
         else -> "Pasajeros solicitando viaje cerca de ti"
     }
 
-    if (showQuickRoleDialog) {
+    if (activeModal is ViaKaabModal.RoleSwitcher) {
         RoleSwitcherDialog(
             currentRole = session.role,
             onSelectRole = { role ->
-                showQuickRoleDialog = false
+                mapViewModel.appStore.dismissModal()
                 onSwitchRole(role)
             },
-            onDismiss = { showQuickRoleDialog = false }
+            onDismiss = mapViewModel.appStore::dismissModal
         )
     }
 
-    if (showAcceptDialog) {
+    if (activeModal is ViaKaabModal.AcceptRequest) {
         AlertDialog(
-            onDismissRequest = { showAcceptDialog = false },
+            onDismissRequest = mapViewModel.appStore::dismissModal,
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -342,16 +371,20 @@ fun DriverMapScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    showAcceptDialog = false
+                    mapViewModel.appStore.dismissModal()
                     mapViewModel.startDriverRoute()
                 }) {
                     Text("Iniciar Ruta", color = BrandEmerald, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = mapViewModel.appStore::dismissModal) {
+                    Text("Cancelar", color = Slate400)
                 }
             }
         )
     }
 
-    val ratingTarget = driverState.pendingPassengerRatingTarget
     if (ratingTarget != null) {
         var selectedStars by rememberSaveable(ratingTarget.id) { mutableIntStateOf(5) }
         var ratingComment by rememberSaveable(ratingTarget.id) { mutableStateOf("") }
@@ -435,38 +468,45 @@ fun DriverMapScreen(
         )
     }
 
-    if (showSosDialog) {
+    if (activeModal is ViaKaabModal.Sos) {
+        val currentPoint = driverState.driverLatLng ?: LatLng(req.startLat, req.startLng)
         val reqSummary = "🛡️ *ViaKaab ${session.role.displayName} · Recorrido activo*\n" +
             "Operador: ${session.effectiveDisplayName}\n" +
             "Ruta: ${req.origin} ➔ ${req.destination}\n" +
             "Tarifa: $${req.fareMxn} MXN\n" +
-            "📍 Punto actual: https://maps.google.com/?q=${"%.6f".format(req.startLat)},${"%.6f".format(req.startLng)}"
+            "📍 Punto actual: https://maps.google.com/?q=${"%.6f".format(currentPoint.latitude)},${"%.6f".format(currentPoint.longitude)}"
         SafetyAndSosDialog(
             supportPhone = supportPhone,
             trustedContactPhone = trustedContactPhone,
             shareMessage = reqSummary,
             onSaveSupportPhone = mapViewModel::saveSupportPhone,
             onSaveTrustedContactPhone = mapViewModel::saveTrustedContactPhone,
-            onDismiss = { showSosDialog = false }
+            onDismiss = mapViewModel.appStore::dismissModal
         )
     }
 
-    if (showCounterDialog) {
+    if (activeModal is ViaKaabModal.CounterOffer) {
         AlertDialog(
-            onDismissRequest = { showCounterDialog = false },
+            onDismissRequest = {
+                counterOfferError = null
+                mapViewModel.appStore.dismissModal()
+            },
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
             title = { Text("Contraofertar Tarifa", fontWeight = FontWeight.Bold) },
             text = {
-                Column {
-                    Text("Ingresa tu contraoferta en $ MXN:", color = Slate300)
-                    Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Ingresa tu contraoferta en $ MXN (mín. $25 MXN):", color = Slate300)
                     OutlinedTextField(
                         value = counterAmount,
-                        onValueChange = { counterAmount = it },
+                        onValueChange = { input ->
+                            counterAmount = input.filter { it.isDigit() }.take(5)
+                            counterOfferError = null
+                        },
                         label = { Text("Monto oferta (ej. 50)") },
                         singleLine = true,
+                        isError = counterOfferError != null,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = Slate800,
                             unfocusedContainerColor = Slate800,
@@ -481,33 +521,47 @@ fun DriverMapScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (counterOfferError != null) {
+                        Text(
+                            text = counterOfferError.orEmpty(),
+                            color = BrandRed,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val trimmed = counterAmount.trim()
-                    if (trimmed.toIntOrNull() != null) {
-                        mapViewModel.sendCounterOffer(trimmed)
-                        counterAmount = ""
-                        showCounterDialog = false
-                    } else {
-                        Toast.makeText(context, "Ingresa un monto válido", Toast.LENGTH_SHORT).show()
+                    when (val fareResult = ViaKaabValidation.validateFareOffer(counterAmount)) {
+                        is ValidationResult.Valid -> {
+                            mapViewModel.sendCounterOffer(fareResult.value.toString())
+                            counterAmount = ""
+                            counterOfferError = null
+                            mapViewModel.appStore.dismissModal()
+                        }
+                        is ValidationResult.Invalid -> {
+                            counterOfferError = fareResult.errorMessage
+                        }
                     }
                 }) {
                     Text("Enviar Oferta", color = BrandEmerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCounterDialog = false }) {
+                TextButton(onClick = {
+                    counterOfferError = null
+                    mapViewModel.appStore.dismissModal()
+                }) {
                     Text("Cancelar", color = Slate400)
                 }
             }
         )
     }
 
-    if (showPickupCodeDialog) {
+    if (activeModal is ViaKaabModal.PickupCode) {
         AlertDialog(
-            onDismissRequest = { showPickupCodeDialog = false },
+            onDismissRequest = mapViewModel.appStore::dismissModal,
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -581,7 +635,7 @@ fun DriverMapScreen(
                 TextButton(
                     onClick = {
                         if (mapViewModel.verifyPickupCodeAndStartDelivery(verificationCodeInput)) {
-                            showPickupCodeDialog = false
+                            mapViewModel.appStore.dismissModal()
                             verificationCodeInput = ""
                             verificationCodeError = null
                             revealTestCodeHint = false
@@ -595,16 +649,16 @@ fun DriverMapScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showPickupCodeDialog = false }) {
+                TextButton(onClick = mapViewModel.appStore::dismissModal) {
                     Text("Cancelar", color = Slate400)
                 }
             }
         )
     }
 
-    if (showDeliveryCodeDialog) {
+    if (activeModal is ViaKaabModal.DeliveryCode) {
         AlertDialog(
-            onDismissRequest = { showDeliveryCodeDialog = false },
+            onDismissRequest = mapViewModel.appStore::dismissModal,
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -678,7 +732,7 @@ fun DriverMapScreen(
                 TextButton(
                     onClick = {
                         if (mapViewModel.verifyDeliveryCodeAndComplete(verificationCodeInput)) {
-                            showDeliveryCodeDialog = false
+                            mapViewModel.appStore.dismissModal()
                             verificationCodeInput = ""
                             verificationCodeError = null
                             revealTestCodeHint = false
@@ -692,7 +746,7 @@ fun DriverMapScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeliveryCodeDialog = false }) {
+                TextButton(onClick = mapViewModel.appStore::dismissModal) {
                     Text("Cancelar", color = Slate400)
                 }
             }
@@ -741,13 +795,17 @@ fun DriverMapScreen(
             },
             driverLabel = session.effectiveDisplayName,
             isSearchingDrivers = false,
+            isRouteCalculating = driverState.isRecalculatingRoute,
+            routeErrorMessage = driverState.driverRouteErrorMessage,
+            onRetryRoute = mapViewModel::forceRecalculateDriverRoute,
             etaMinutes = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) {
                 driverState.remainingRouteEtaMinutes.takeIf { it > 0 } ?: 4
             } else {
                 null
             },
-            topOverlayReserveDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 224.dp else 132.dp,
-            bottomOverlayReserveDp = if (isFloatingMinimized) 154.dp else 350.dp,
+            topOverlayReserveDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 232.dp else 156.dp,
+            bottomOverlayReserveDp = if (isFloatingMinimized) 156.dp else 356.dp,
+            badgeTopPaddingDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 208.dp else 138.dp,
             showTopStatusPill = false,
             recenterTrigger = recenterTrigger,
             onGoogleMapReady = { googleMapRef = it },
@@ -769,7 +827,10 @@ fun DriverMapScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onOpenDriverProfile,
+                    onClick = {
+                        mapViewModel.appStore.dismissModal()
+                        onOpenDriverProfile()
+                    },
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
@@ -788,11 +849,12 @@ fun DriverMapScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "$${driverState.earningsTodayMxn} MXN",
+                        text = ViaKaabValidation.formatCurrencyMxn(walletBalanceMxn),
                         color = BrandEmerald,
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -841,7 +903,7 @@ fun DriverMapScreen(
                     border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .clickable { showQuickRoleDialog = true }
+                        .clickable { mapViewModel.appStore.openModal(ViaKaabModal.RoleSwitcher) }
                         .testTag("driver_role_switcher_pill")
                 ) {
                     Row(
@@ -1000,7 +1062,7 @@ fun DriverMapScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
-                            onClick = { showSosDialog = true },
+                            onClick = { mapViewModel.appStore.openModal(ViaKaabModal.Sos) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = BrandRed,
                                 contentColor = PureWhite
@@ -1012,7 +1074,7 @@ fun DriverMapScreen(
                         ) {
                             Icon(Icons.Default.Emergency, contentDescription = "SOS Policía", modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
 
                         Spacer(modifier = Modifier.width(10.dp))
@@ -1057,7 +1119,7 @@ fun DriverMapScreen(
                                 .clickable {
                                     floatBubbleOffsetX = 0f
                                     floatBubbleOffsetY = 0f
-                                    isFloatingMinimized = false
+                                    mapViewModel.appStore.setSheetState(MapSheetState.EXPANDED)
                                 }
                                 .testTag("driver_floating_bubble")
                         ) {
@@ -1128,7 +1190,7 @@ fun DriverMapScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Button(
-                            onClick = { showSosDialog = true },
+                            onClick = { mapViewModel.appStore.openModal(ViaKaabModal.Sos) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = BrandRed,
                                 contentColor = PureWhite
@@ -1140,7 +1202,7 @@ fun DriverMapScreen(
                         ) {
                             Icon(Icons.Default.Emergency, contentDescription = "SOS Policía", modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                            Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
 
                         IconButton(
@@ -1196,7 +1258,7 @@ fun DriverMapScreen(
                                                 if (floatCardOffsetY > 70f) {
                                                     floatBubbleOffsetX = 0f
                                                     floatBubbleOffsetY = 0f
-                                                    isFloatingMinimized = true
+                                                    mapViewModel.appStore.setSheetState(MapSheetState.MINIMIZED)
                                                 }
                                                 floatCardOffsetY = 0f
                                             },
@@ -1244,6 +1306,8 @@ fun DriverMapScreen(
                                             color = BrandSkyTint,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                         )
                                     }
@@ -1264,7 +1328,7 @@ fun DriverMapScreen(
                                 IconButton(
                                     onClick = {
                                         if (!onEnterFloatingPip()) {
-                                            isFloatingMinimized = true
+                                            mapViewModel.appStore.setSheetState(MapSheetState.MINIMIZED)
                                         }
                                     },
                                     modifier = Modifier
@@ -1282,7 +1346,7 @@ fun DriverMapScreen(
                                     onClick = {
                                         floatBubbleOffsetX = 0f
                                         floatBubbleOffsetY = 0f
-                                        isFloatingMinimized = true
+                                        mapViewModel.appStore.setSheetState(MapSheetState.MINIMIZED)
                                     },
                                     modifier = Modifier
                                         .size(48.dp)
@@ -1557,7 +1621,11 @@ fun DriverMapScreen(
                                             DriverTripStage.OFFER_AVAILABLE -> {
                                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(
-                                                        onClick = { showAcceptDialog = true },
+                                                        onClick = {
+                                                            mapViewModel.appStore.openModal(
+                                                                ViaKaabModal.AcceptRequest(req.id)
+                                                            )
+                                                        },
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = BrandEmerald,
                                                             contentColor = PureWhite
@@ -1578,6 +1646,7 @@ fun DriverMapScreen(
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 14.sp,
                                                             maxLines = 1,
+                                                            softWrap = false,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
@@ -1587,7 +1656,12 @@ fun DriverMapScreen(
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
                                                         OutlinedButton(
-                                                            onClick = { showCounterDialog = true },
+                                                            onClick = {
+                                                                counterOfferError = null
+                                                                mapViewModel.appStore.openModal(
+                                                                    ViaKaabModal.CounterOffer(req.id)
+                                                                )
+                                                            },
                                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                                             shape = RoundedCornerShape(12.dp),
                                                             modifier = Modifier
@@ -1635,7 +1709,9 @@ fun DriverMapScreen(
                                                             verificationCodeInput = ""
                                                             verificationCodeError = null
                                                             revealTestCodeHint = false
-                                                            showPickupCodeDialog = true
+                                                            mapViewModel.appStore.openModal(
+                                                                ViaKaabModal.PickupCode(req.id)
+                                                            )
                                                         } else {
                                                             mapViewModel.advanceDriverTripStage()
                                                         }
@@ -1684,7 +1760,9 @@ fun DriverMapScreen(
                                                             verificationCodeInput = ""
                                                             verificationCodeError = null
                                                             revealTestCodeHint = false
-                                                            showDeliveryCodeDialog = true
+                                                            mapViewModel.appStore.openModal(
+                                                                ViaKaabModal.DeliveryCode(req.id)
+                                                            )
                                                         } else {
                                                             mapViewModel.advanceDriverTripStage()
                                                         }

@@ -23,6 +23,7 @@ import com.example.viakaab.data.PlaceholderAiRepository
 import com.example.viakaab.data.SessionRepository
 import com.example.viakaab.data.SupabaseRepository
 import com.example.viakaab.model.ServiceMode
+import com.example.viakaab.state.ViaKaabAppStore
 import com.example.viakaab.ui.navigation.ViaKaabRoute
 import com.example.viakaab.ui.screens.DriverMapScreen
 import com.example.viakaab.ui.screens.DriverProfileScreen
@@ -96,10 +97,11 @@ fun ViaKaabAppNavigation(
     val supabaseRepository = remember { SupabaseRepository() }
     val mapsRepository = remember { GoogleMapsRepository() }
     val aiRepository = remember { PlaceholderAiRepository() }
+    val appStore = remember { ViaKaabAppStore(sessionRepository) }
 
     val authViewModel = remember { AuthViewModel(sessionRepository, supabaseRepository) }
-    val mainAppViewModel = remember { MainAppViewModel(sessionRepository, supabaseRepository) }
-    val mapViewModel = remember { MapViewModel(sessionRepository, mapsRepository) }
+    val mainAppViewModel = remember { MainAppViewModel(sessionRepository, supabaseRepository, appStore) }
+    val mapViewModel = remember { MapViewModel(sessionRepository, mapsRepository, appStore) }
     val geminiChatViewModel = remember { GeminiChatViewModel(aiRepository) }
 
     NavHost(
@@ -207,17 +209,37 @@ fun ViaKaabAppNavigation(
                     )
                 },
                 onOpenDriverMap = {
+                    appStore.resetOverlaysForNavigation()
                     navController.navigate(ViaKaabRoute.DriverMap) {
                         popUpTo(ViaKaabRoute.MainContainer) { inclusive = true }
                     }
                 },
-                onOpenProfile = { navController.navigate(ViaKaabRoute.Profile) },
-                onOpenSupport = { navController.navigate(ViaKaabRoute.Support) },
-                onOpenPaymentMethods = { navController.navigate(ViaKaabRoute.PaymentMethods) },
-                onOpenTerms = { navController.navigate(ViaKaabRoute.Terms) },
-                onOpenGeminiChat = { navController.navigate(ViaKaabRoute.GeminiChat) },
-                onOpenDriverProfile = { navController.navigate(ViaKaabRoute.DriverProfile) },
+                onOpenProfile = {
+                    appStore.dismissModal()
+                    navController.navigate(ViaKaabRoute.Profile)
+                },
+                onOpenSupport = {
+                    appStore.dismissModal()
+                    navController.navigate(ViaKaabRoute.Support)
+                },
+                onOpenPaymentMethods = {
+                    appStore.dismissModal()
+                    navController.navigate(ViaKaabRoute.PaymentMethods)
+                },
+                onOpenTerms = {
+                    appStore.dismissModal()
+                    navController.navigate(ViaKaabRoute.Terms)
+                },
+                onOpenGeminiChat = {
+                    appStore.dismissModal()
+                    navController.navigate(ViaKaabRoute.GeminiChat)
+                },
+                onOpenDriverProfile = {
+                    appStore.dismissModal()
+                    navController.navigate(ViaKaabRoute.DriverProfile)
+                },
                 onLogout = {
+                    appStore.resetOverlaysForNavigation()
                     navController.navigate(ViaKaabRoute.Login) {
                         popUpTo(0) { inclusive = true }
                     }
@@ -276,9 +298,13 @@ fun ViaKaabAppNavigation(
                 mapViewModel = mapViewModel,
                 isInPipMode = isInPipMode,
                 onEnterFloatingPip = onEnterFloatingPip,
-                onOpenDriverProfile = { navController.navigate(ViaKaabRoute.DriverProfile) },
+                onOpenDriverProfile = {
+                    appStore.dismissModal()
+                    navController.navigate(ViaKaabRoute.DriverProfile)
+                },
                 onSwitchRole = { newRole ->
                     mainAppViewModel.switchRole(newRole)
+                    appStore.resetOverlaysForNavigation()
                     if (!newRole.isDriverRole) {
                         navController.navigate(ViaKaabRoute.MainContainer) {
                             popUpTo(0) { inclusive = true }
@@ -291,13 +317,17 @@ fun ViaKaabAppNavigation(
         composable<ViaKaabRoute.Profile> {
             ProfileScreen(
                 viewModel = mainAppViewModel,
-                onBack = { navController.popBackStack() },
+                onBack = {
+                    appStore.dismissModal()
+                    navController.popBackStack()
+                },
                 onOpenDriverProfile = { navController.navigate(ViaKaabRoute.DriverProfile) },
                 onOpenEditProfile = { navController.navigate(ViaKaabRoute.EditProfile) },
                 onOpenPaymentMethods = { navController.navigate(ViaKaabRoute.PaymentMethods) },
                 onOpenSupport = { navController.navigate(ViaKaabRoute.Support) },
                 onSwitchRole = { newRole ->
                     mainAppViewModel.switchRole(newRole)
+                    appStore.resetOverlaysForNavigation()
                     if (newRole.isDriverRole) {
                         navController.navigate(ViaKaabRoute.DriverMap) {
                             popUpTo(0) { inclusive = true }
@@ -309,6 +339,7 @@ fun ViaKaabAppNavigation(
                     }
                 },
                 onLogout = {
+                    appStore.resetOverlaysForNavigation()
                     navController.navigate(ViaKaabRoute.Login) {
                         popUpTo(0) { inclusive = true }
                     }
@@ -326,13 +357,17 @@ fun ViaKaabAppNavigation(
         composable<ViaKaabRoute.DriverProfile> {
             DriverProfileScreen(
                 viewModel = mainAppViewModel,
-                onBack = { navController.popBackStack() },
+                onBack = {
+                    appStore.dismissModal()
+                    navController.popBackStack()
+                },
                 onOpenEditProfile = { navController.navigate(ViaKaabRoute.EditProfile) },
                 onOpenSupport = { navController.navigate(ViaKaabRoute.Support) },
                 onOpenFaceVerification = { navController.navigate(ViaKaabRoute.FaceVerification) },
                 onOpenIneVerification = { navController.navigate(ViaKaabRoute.IneVerification) },
                 onSwitchRole = { newRole ->
                     mainAppViewModel.switchRole(newRole)
+                    appStore.resetOverlaysForNavigation()
                     if (newRole.isDriverRole) {
                         navController.navigate(ViaKaabRoute.DriverMap) {
                             popUpTo(0) { inclusive = true }
@@ -344,6 +379,7 @@ fun ViaKaabAppNavigation(
                     }
                 },
                 onLogout = {
+                    appStore.resetOverlaysForNavigation()
                     navController.navigate(ViaKaabRoute.Login) {
                         popUpTo(0) { inclusive = true }
                     }

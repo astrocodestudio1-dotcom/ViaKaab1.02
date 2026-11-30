@@ -8,6 +8,7 @@ import com.example.viakaab.model.PaymentMethodType
 import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.UserRole
 import com.example.viakaab.model.VehicleInfo
+import com.example.viakaab.state.ViaKaabAppStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +22,8 @@ data class ProfileActionState(
 
 class MainAppViewModel(
     private val sessionRepository: SessionRepository,
-    private val supabaseRepository: SupabaseRepository
+    private val supabaseRepository: SupabaseRepository,
+    val appStore: ViaKaabAppStore = ViaKaabAppStore(sessionRepository)
 ) : ViewModel() {
 
     val session = sessionRepository.session
@@ -35,6 +37,7 @@ class MainAppViewModel(
     val supportPhone = sessionRepository.supportPhone
     val trustedContactPhone = sessionRepository.trustedContactPhone
     val passengerRating = sessionRepository.passengerRating
+    val walletBalanceMxn = sessionRepository.walletBalanceMxn
 
     private val _actionState = MutableStateFlow(ProfileActionState())
     val actionState: StateFlow<ProfileActionState> = _actionState.asStateFlow()
@@ -166,7 +169,7 @@ class MainAppViewModel(
     }
 
     fun switchRole(role: UserRole) {
-        sessionRepository.selectRole(role)
+        appStore.switchRole(role)
         _actionState.update { it.copy(message = "Modo cambiado a ${role.displayName}") }
     }
 
@@ -181,7 +184,7 @@ class MainAppViewModel(
     }
 
     fun logout() {
-        sessionRepository.logout()
+        appStore.logout()
     }
 
     fun clearMessage() {

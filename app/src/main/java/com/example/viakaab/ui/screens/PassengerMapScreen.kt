@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Looper
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -83,7 +84,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,11 +104,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.viakaab.model.ActiveLiveTrip
 import com.example.viakaab.model.LiveTripPhase
+import com.example.viakaab.model.LocationState
+import com.example.viakaab.model.MapSheetState
 import com.example.viakaab.model.ServiceMode
+import com.example.viakaab.model.ViaKaabModal
 import com.example.viakaab.ui.components.LiveTripTrackingCard
 import com.example.viakaab.ui.components.SafetyAndSosDialog
 import com.example.viakaab.ui.components.ViaKaabInteractiveMap
 import com.example.viakaab.ui.components.shareRouteViaWhatsApp
+import com.example.viakaab.ui.theme.BrandAmber
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandRed
@@ -119,6 +123,8 @@ import com.example.viakaab.ui.theme.Slate400
 import com.example.viakaab.ui.theme.Slate700
 import com.example.viakaab.ui.theme.Slate800
 import com.example.viakaab.ui.theme.Slate900
+import com.example.viakaab.util.ValidationResult
+import com.example.viakaab.util.ViaKaabValidation
 import com.example.viakaab.viewmodel.MapViewModel
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -145,6 +151,7 @@ fun PassengerMapScreen(
 ) {
     val context = LocalContext.current
     val uiState by mapViewModel.passengerState.collectAsStateWithLifecycle()
+    val globalState by mapViewModel.appStore.state.collectAsStateWithLifecycle()
     val onlineUnits by mapViewModel.onlineUnits.collectAsStateWithLifecycle()
     val supportPhone by mapViewModel.supportPhone.collectAsStateWithLifecycle()
     val trustedContactPhone by mapViewModel.trustedContactPhone.collectAsStateWithLifecycle()
@@ -157,9 +164,9 @@ fun PassengerMapScreen(
             ) == PackageManager.PERMISSION_GRANTED
         )
     }
-    var showConfirmDialog by rememberSaveable { mutableStateOf(false) }
-    var showSosDialog by rememberSaveable { mutableStateOf(false) }
-    var isFloatingMinimized by rememberSaveable { mutableStateOf(false) }
+    val showConfirmDialog = globalState.activeModal == ViaKaabModal.ConfirmTrip
+    val showSosDialog = globalState.activeModal == ViaKaabModal.Sos
+    val isFloatingMinimized = globalState.activeSheet == MapSheetState.MINIMIZED
     var floatBubbleOffsetX by remember { mutableFloatStateOf(0f) }
     var floatBubbleOffsetY by remember { mutableFloatStateOf(0f) }
     var floatCardOffsetY by remember { mutableFloatStateOf(0f) }
@@ -170,33 +177,53 @@ fun PassengerMapScreen(
     }
 
     LaunchedEffect(initialMode, initialAssistanceNote, initialDestinationQuery) {
-        isFloatingMinimized = false
+        mapViewModel.appStore.dismissModal()
+        mapViewModel.appStore.setSheetState(MapSheetState.EXPANDED)
         floatCardOffsetY = 0f
         floatBubbleOffsetX = 0f
         floatBubbleOffsetY = 0f
         mapViewModel.applyEntryContext(initialMode, initialAssistanceNote, initialDestinationQuery)
     }
 
-    fun fetchLocation() {
-        if (!hasLocationPermission) return
-        fusedLocationClient.lastLocation.addOnSuccessListener { location ->
-            if (location != null) {
-                mapViewModel.onUserLocationResolved(location.latitude, location.longitude)
-                googleMapRef?.animateCamera(
-                    CameraUpdateFactory.newLatLngZoom(
-                        LatLng(location.latitude, location.longitude),
-                        16f
-                    )
-                )
-            } else {
-                mapViewModel.onUserLocationResolved(19.5775, -88.0453)
-            }
+    BackHandler(enabled = showConfirmDialog || showSosDialog || isFloatingMinimized) {
+        when {
+            showConfirmDialog || showSosDialog -> mapViewModel.appStore.dismissModal()
+            isFloatingMinimized -> mapViewModel.appStore.setSheetState(MapSheetState.EXPANDED)
         }
+    }
+
+    fun fetchLocation() {
+        if (!hasLocationPermission) {
+            mapViewModel.onUserLocationUnavailable(permissionDenied = true)
+            return
+        }
+        fusedLocationClient.lastLocation
+            .addOnSuccessListener { location ->
+                if (location != null && ViaKaabValidation.isValidCoordinate(location.latitude, location.longitude)) {
+                    mapViewModel.onUserLocationResolved(
+                        lat = location.latitude,
+                        lng = location.longitude,
+                        accuracyMeters = if (location.hasAccuracy()) location.accuracy else null
+                    )
+                    googleMapRef?.animateCamera(
+                        CameraUpdateFactory.newLatLngZoom(
+                            LatLng(location.latitude, location.longitude),
+                            16f
+                        )
+                    )
+                } else {
+                    mapViewModel.onUserLocationUnavailable(permissionDenied = false)
+                }
+            }
+            .addOnFailureListener {
+                mapViewModel.onUserLocationUnavailable(permissionDenied = false)
+            }
     }
 
     // Stream real-time GPS updates while PassengerMapScreen is active and permitted
     DisposableEffect(hasLocationPermission) {
         if (!hasLocationPermission) {
+            mapViewModel.onUserLocationUnavailable(permissionDenied = true)
             onDispose { }
         } else {
             val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000L)
@@ -205,7 +232,11 @@ fun PassengerMapScreen(
             val callback = object : LocationCallback() {
                 override fun onLocationResult(result: LocationResult) {
                     val loc = result.lastLocation ?: return
-                    mapViewModel.onUserLocationResolved(loc.latitude, loc.longitude)
+                    mapViewModel.onUserLocationResolved(
+                        lat = loc.latitude,
+                        lng = loc.longitude,
+                        accuracyMeters = if (loc.hasAccuracy()) loc.accuracy else null
+                    )
                 }
             }
             runCatching {
@@ -228,6 +259,8 @@ fun PassengerMapScreen(
         if (granted) {
             runCatching { googleMapRef?.isMyLocationEnabled = true }
             fetchLocation()
+        } else {
+            mapViewModel.onUserLocationUnavailable(permissionDenied = true)
         }
     }
 
@@ -253,7 +286,7 @@ fun PassengerMapScreen(
             shareMessage = mapViewModel.buildWhatsAppShareMessage(),
             onSaveSupportPhone = mapViewModel::saveSupportPhone,
             onSaveTrustedContactPhone = mapViewModel::saveTrustedContactPhone,
-            onDismiss = { showSosDialog = false }
+            onDismiss = { mapViewModel.appStore.dismissModal() }
         )
     }
 
@@ -265,7 +298,7 @@ fun PassengerMapScreen(
         }
 
         AlertDialog(
-            onDismissRequest = { showConfirmDialog = false },
+            onDismissRequest = { mapViewModel.appStore.dismissModal() },
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -282,7 +315,7 @@ fun PassengerMapScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.MyLocation, contentDescription = null, tint = BrandEmerald, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(uiState.pickupText, color = Slate300, fontSize = 12.sp)
+                                Text(uiState.pickupText.ifBlank { "Origen verificado" }, color = Slate300, fontSize = 12.sp)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Flag, contentDescription = null, tint = BrandRed, modifier = Modifier.size(15.dp))
@@ -294,7 +327,7 @@ fun PassengerMapScreen(
 
                     uiState.estimatedDistanceKm?.let { dist ->
                         Text(
-                            text = "Distancia estimada: ${"%.1f".format(dist)} km",
+                            text = "Distancia calculada: ${ViaKaabValidation.formatDistanceKm(dist)}",
                             color = BrandSkyTint,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
@@ -339,14 +372,14 @@ fun PassengerMapScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    showConfirmDialog = false
+                    mapViewModel.appStore.dismissModal()
                     mapViewModel.publishTripOffer()
                 }) {
                     Text("Publicar Oferta", color = BrandEmerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showConfirmDialog = false }) {
+                TextButton(onClick = { mapViewModel.appStore.dismissModal() }) {
                     Text("Cancelar", color = Slate400)
                 }
             }
@@ -382,12 +415,10 @@ fun PassengerMapScreen(
 
         ViaKaabInteractiveMap(
             pickupLatLng = liveTrip?.let { LatLng(it.pickupLat, it.pickupLng) } ?: uiState.effectivePickupLatLng,
-            pickupTitle = if (liveTrip != null) {
-                liveTrip.origin.take(26)
-            } else if (uiState.isUsingRealTimeLocation) {
-                "Recogida · En vivo"
-            } else {
-                "Origen"
+            pickupTitle = when {
+                liveTrip != null -> liveTrip.origin.take(26)
+                uiState.locationState is LocationState.SelectedReference -> "Origen verificado"
+                else -> "Recogida · En vivo"
             },
             pickupSnippet = uiState.lastGpsUpdatedLabel,
             destinationLatLng = liveTrip?.let { LatLng(it.destLat, it.destLng) } ?: uiState.destinationLatLng,
@@ -402,8 +433,11 @@ fun PassengerMapScreen(
             driverLatLng = activeDriverLatLng,
             driverLabel = liveTrip?.driverName ?: "Unidad ViaKaab",
             isSearchingDrivers = liveTrip?.phase == LiveTripPhase.SEARCHING,
+            isRouteCalculating = uiState.isCalculatingRoute,
+            routeErrorMessage = uiState.routeErrorMessage,
+            onRetryRoute = mapViewModel::retryPassengerRoute,
             etaMinutes = liveTrip?.etaMinutes,
-            topOverlayReserveDp = 110.dp,
+            topOverlayReserveDp = 114.dp,
             bottomOverlayReserveDp = when {
                 isFloatingMinimized -> 132.dp
                 liveTrip != null && uiState.isLiveTripPanelExpanded -> 340.dp
@@ -428,7 +462,10 @@ fun PassengerMapScreen(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconButton(
-                    onClick = onBack,
+                    onClick = {
+                        mapViewModel.appStore.resetOverlaysForNavigation()
+                        onBack()
+                    },
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
@@ -439,7 +476,10 @@ fun PassengerMapScreen(
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Regresar", tint = PureWhite)
                 }
                 IconButton(
-                    onClick = onOpenProfileMenu,
+                    onClick = {
+                        mapViewModel.appStore.resetOverlaysForNavigation()
+                        onOpenProfileMenu()
+                    },
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(14.dp))
@@ -474,7 +514,7 @@ fun PassengerMapScreen(
                 }
 
                 Button(
-                    onClick = { showSosDialog = true },
+                    onClick = { mapViewModel.appStore.openModal(ViaKaabModal.Sos) },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = BrandRed,
                         contentColor = PureWhite
@@ -486,7 +526,7 @@ fun PassengerMapScreen(
                 ) {
                     Icon(Icons.Default.Emergency, contentDescription = "SOS Policía", modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -597,7 +637,7 @@ fun PassengerMapScreen(
                                     floatBubbleOffsetX = 0f
                                     floatBubbleOffsetY = 0f
                                     floatCardOffsetY = 0f
-                                    isFloatingMinimized = false
+                                    mapViewModel.appStore.setSheetState(MapSheetState.EXPANDED)
                                 }
                                 .testTag("passenger_floating_bubble")
                         ) {
@@ -747,7 +787,7 @@ fun PassengerMapScreen(
                                                 if (floatCardOffsetY > 70f) {
                                                     floatBubbleOffsetX = 0f
                                                     floatBubbleOffsetY = 0f
-                                                    isFloatingMinimized = true
+                                                    mapViewModel.appStore.setSheetState(MapSheetState.MINIMIZED)
                                                 }
                                                 floatCardOffsetY = 0f
                                             },
@@ -813,7 +853,7 @@ fun PassengerMapScreen(
                                 IconButton(
                                     onClick = {
                                         if (!onEnterFloatingPip()) {
-                                            isFloatingMinimized = true
+                                            mapViewModel.appStore.setSheetState(MapSheetState.MINIMIZED)
                                         }
                                     },
                                     modifier = Modifier
@@ -831,7 +871,7 @@ fun PassengerMapScreen(
                                     onClick = {
                                         floatBubbleOffsetX = 0f
                                         floatBubbleOffsetY = 0f
-                                        isFloatingMinimized = true
+                                        mapViewModel.appStore.setSheetState(MapSheetState.MINIMIZED)
                                     },
                                     modifier = Modifier
                                         .size(48.dp)
@@ -850,8 +890,8 @@ fun PassengerMapScreen(
                                 LiveTripTrackingCard(
                                     liveTrip = liveTrip,
                                     gpsStatusLabel = uiState.lastGpsUpdatedLabel,
-                                    currentLat = uiState.userLatLng.latitude,
-                                    currentLng = uiState.userLatLng.longitude,
+                                    currentLat = uiState.userLatLng?.latitude,
+                                    currentLng = uiState.userLatLng?.longitude,
                                     onShareWhatsApp = {
                                         shareRouteViaWhatsApp(
                                             context = context,
@@ -859,7 +899,7 @@ fun PassengerMapScreen(
                                             message = mapViewModel.buildWhatsAppShareMessage()
                                         )
                                     },
-                                    onOpenSos = { showSosDialog = true },
+                                    onOpenSos = { mapViewModel.appStore.openModal(ViaKaabModal.Sos) },
                                     onMinimize = { mapViewModel.setLiveTripPanelExpanded(false) },
                                     onCloseTrip = mapViewModel::closeLiveTrip
                                 )
@@ -905,7 +945,15 @@ fun PassengerMapScreen(
                             FilterChip(
                                 selected = uiState.destinationText == landmark.query,
                                 onClick = { mapViewModel.selectQuickLandmark(landmark) },
-                                label = { Text(landmark.label, fontSize = 12.sp) },
+                                label = {
+                                    Text(
+                                        text = landmark.label,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = Slate800,
                                     labelColor = Slate300,
@@ -916,34 +964,53 @@ fun PassengerMapScreen(
                         }
                     }
 
+                    // Transparent LocationState indicator
+                    val locState = uiState.locationState
+                    val locBadgeColor = when (locState) {
+                        is LocationState.LiveGps -> BrandEmerald
+                        is LocationState.SelectedReference -> BrandBlue
+                        is LocationState.Unavailable -> BrandAmber
+                    }
+                    val locStatusText = when (locState) {
+                        is LocationState.LiveGps -> locState.updatedLabel
+                        is LocationState.SelectedReference -> "Origen verificado: ${locState.label}"
+                        is LocationState.Unavailable -> locState.reason
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Sensors,
                                 contentDescription = null,
-                                tint = if (uiState.hasGpsFix) BrandEmerald else Slate400,
+                                tint = locBadgeColor,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = uiState.lastGpsUpdatedLabel,
-                                color = if (uiState.hasGpsFix) BrandEmerald else Slate400,
+                                text = locStatusText,
+                                color = locBadgeColor,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         if (!uiState.isUsingRealTimeLocation) {
                             Text(
-                                text = "Usar ubicación en vivo",
+                                text = "Usar GPS en vivo",
                                 color = BrandBlue,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier
                                     .clickable {
                                         mapViewModel.resetPickupToRealTimeGps()
@@ -951,6 +1018,57 @@ fun PassengerMapScreen(
                                     }
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                             )
+                        } else if (locState is LocationState.Unavailable) {
+                            Text(
+                                text = if (locState.permissionDenied) "Activar GPS" else "Reintentar GPS",
+                                color = BrandEmerald,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .clickable {
+                                        if (hasLocationPermission) fetchLocation()
+                                        else permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    // If no GPS fix and no selected origin yet, offer quick verified FCP origin chips
+                    if (!uiState.hasValidOrigin) {
+                        Text(
+                            text = "O elige un punto verificado de recogida en FCP:",
+                            color = Slate400,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            mapViewModel.verifiedOriginCatalog.take(5).forEach { verifiedLoc ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { mapViewModel.selectVerifiedOrigin(verifiedLoc) },
+                                    label = {
+                                        Text(
+                                            text = verifiedLoc.shortLabel,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = Slate800,
+                                        labelColor = BrandSkyTint
+                                    )
+                                )
+                            }
                         }
                     }
 
@@ -1114,35 +1232,76 @@ fun PassengerMapScreen(
                         )
                     }
 
-                    uiState.suggestedFareMxn?.let { suggested ->
-                        val dist = uiState.estimatedDistanceKm ?: 0.0
+                    if (!uiState.originValidationError.isNullOrBlank()) {
+                        Text(
+                            text = uiState.originValidationError!!,
+                            color = BrandAmber,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
+
+                    if (uiState.isCalculatingRoute) {
+                        Text(
+                            text = "Calculando ruta vial real...",
+                            color = BrandBlue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    } else if (!uiState.routeErrorMessage.isNullOrBlank()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${"%.1f".format(dist)} km · Tarifa sugerida: $$suggested MXN",
-                                color = BrandSkyTint,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                text = uiState.routeErrorMessage!!,
+                                color = BrandRed,
+                                fontSize = 11.sp,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "Usar $$suggested",
-                                color = BrandEmerald,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false,
+                            if (uiState.destinationLatLng != null && uiState.effectivePickupLatLng != null) {
+                                TextButton(onClick = mapViewModel::retryPassengerRoute) {
+                                    Text("Reintentar", color = BrandEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        uiState.suggestedFareMxn?.let { suggested ->
+                            val dist = uiState.estimatedDistanceKm ?: 0.0
+                            Row(
                                 modifier = Modifier
-                                    .clickable { mapViewModel.updateFareOffer(suggested.toString()) }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                            )
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${ViaKaabValidation.formatDistanceKm(dist)} · Tarifa sugerida: $$suggested MXN",
+                                    color = BrandSkyTint,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Usar $$suggested",
+                                    color = BrandEmerald,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .clickable { mapViewModel.updateFareOffer(suggested.toString()) }
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1189,24 +1348,23 @@ fun PassengerMapScreen(
 
                     Button(
                         onClick = {
-                            val fareNum = uiState.fareOfferText.trim().toIntOrNull()
-                            when {
-                                uiState.pickupText.isBlank() -> Toast.makeText(
-                                    context,
-                                    "Indica el punto de recogida",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                uiState.destinationText.isBlank() -> Toast.makeText(
-                                    context,
-                                    "Indica el destino o punto de entrega",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                fareNum == null || fareNum < 25 -> Toast.makeText(
-                                    context,
-                                    "Ingresa una oferta válida (mínimo $25 MXN)",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                else -> showConfirmDialog = true
+                            val validationError = ViaKaabValidation.validateOriginAndDestination(
+                                originLatLng = uiState.effectivePickupLatLng,
+                                originLabel = uiState.pickupText.ifBlank { if (uiState.hasGpsFix) "GPS en vivo" else "" },
+                                destinationLatLng = uiState.destinationLatLng,
+                                destinationLabel = uiState.destinationText
+                            )
+                            if (validationError != null) {
+                                Toast.makeText(context, validationError, Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            when (val fareCheck = ViaKaabValidation.validateFareOffer(uiState.fareOfferText)) {
+                                is ValidationResult.Invalid -> {
+                                    Toast.makeText(context, fareCheck.errorMessage, Toast.LENGTH_SHORT).show()
+                                }
+                                is ValidationResult.Valid -> {
+                                    mapViewModel.appStore.openModal(ViaKaabModal.ConfirmTrip)
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(

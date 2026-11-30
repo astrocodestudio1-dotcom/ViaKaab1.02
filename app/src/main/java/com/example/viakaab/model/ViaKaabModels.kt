@@ -250,3 +250,78 @@ data class PassengerRatingState(
             String.format(java.util.Locale.US, "%.1f", average)
         }
 }
+
+sealed interface LocationState {
+    data class LiveGps(
+        val latLng: LatLng,
+        val accuracyMeters: Float,
+        val label: String,
+        val updatedLabel: String
+    ) : LocationState
+
+    data class SelectedReference(
+        val locationId: String?,
+        val latLng: LatLng,
+        val label: String,
+        val zone: String = "Felipe Carrillo Puerto, Q. Roo"
+    ) : LocationState
+
+    data class Unavailable(
+        val reason: String,
+        val permissionDenied: Boolean = false
+    ) : LocationState
+}
+
+data class DestinationSelection(
+    val id: String? = null,
+    val label: String,
+    val zone: String = "",
+    val latLng: LatLng,
+    val isVerifiedCatalog: Boolean = false
+)
+
+sealed interface RouteState {
+    data object Idle : RouteState
+    data object Loading : RouteState
+    data class Ready(val route: StreetNavigationRoute) : RouteState
+    data class Error(val message: String) : RouteState
+}
+
+enum class MainTab {
+    HOME,
+    SERVICES,
+    ACTIVITY,
+    ACCOUNT
+}
+
+enum class MapSheetState {
+    EXPANDED,
+    MINIMIZED
+}
+
+enum class StatusBannerTone {
+    INFO,
+    SUCCESS,
+    WARNING,
+    ERROR
+}
+
+data class StatusBanner(
+    val message: String,
+    val tone: StatusBannerTone = StatusBannerTone.INFO
+)
+
+sealed interface ViaKaabModal {
+    data object RoleSwitcher : ViaKaabModal
+    data object Inbox : ViaKaabModal
+    data object Incentives : ViaKaabModal
+    data object ScheduleRide : ViaKaabModal
+    data object LogoutConfirm : ViaKaabModal
+    data object Sos : ViaKaabModal
+    data object ConfirmTrip : ViaKaabModal
+    data class AcceptRequest(val requestId: String) : ViaKaabModal
+    data class CounterOffer(val requestId: String) : ViaKaabModal
+    data class PickupCode(val requestId: String) : ViaKaabModal
+    data class DeliveryCode(val requestId: String) : ViaKaabModal
+    data class PassengerRating(val target: DriverRideRequest) : ViaKaabModal
+}

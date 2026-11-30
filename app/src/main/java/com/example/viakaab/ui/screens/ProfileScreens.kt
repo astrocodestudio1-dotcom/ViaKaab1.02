@@ -2,6 +2,7 @@ package com.example.viakaab.ui.screens
 
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.viakaab.model.UserRole
+import com.example.viakaab.model.ViaKaabModal
 import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
@@ -103,15 +105,30 @@ fun ProfileScreen(
     onLogout: () -> Unit
 ) {
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val globalState by viewModel.appStore.state.collectAsStateWithLifecycle()
     val trips by viewModel.trips.collectAsStateWithLifecycle()
     val passengerRating by viewModel.passengerRating.collectAsStateWithLifecycle()
-    var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
     var showTripsDialog by rememberSaveable { mutableStateOf(false) }
-    var showRoleDialog by rememberSaveable { mutableStateOf(false) }
+    val activeModal = globalState.activeModal
 
-    if (showLogoutConfirm) {
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            showTripsDialog = false
+            viewModel.appStore.dismissModal()
+        }
+    }
+
+    BackHandler(enabled = activeModal != null || showTripsDialog) {
+        if (showTripsDialog) {
+            showTripsDialog = false
+        } else {
+            viewModel.appStore.dismissModal()
+        }
+    }
+
+    if (activeModal is ViaKaabModal.LogoutConfirm) {
         AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
+            onDismissRequest = viewModel.appStore::dismissModal,
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -119,7 +136,7 @@ fun ProfileScreen(
             text = { Text("¿Estás seguro de que deseas salir de tu cuenta?") },
             confirmButton = {
                 TextButton(onClick = {
-                    showLogoutConfirm = false
+                    viewModel.appStore.dismissModal()
                     viewModel.logout()
                     onLogout()
                 }) {
@@ -127,7 +144,7 @@ fun ProfileScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) {
+                TextButton(onClick = viewModel.appStore::dismissModal) {
                     Text("Cancelar", color = Slate400)
                 }
             }
@@ -183,14 +200,14 @@ fun ProfileScreen(
         )
     }
 
-    if (showRoleDialog) {
+    if (activeModal is ViaKaabModal.RoleSwitcher) {
         RoleSwitcherDialog(
             currentRole = session.role,
             onSelectRole = { role ->
-                showRoleDialog = false
+                viewModel.appStore.dismissModal()
                 onSwitchRole(role)
             },
-            onDismiss = { showRoleDialog = false }
+            onDismiss = viewModel.appStore::dismissModal
         )
     }
 
@@ -436,18 +453,28 @@ fun ProfileScreen(
                         Text("Datos personales", color = PureWhite, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("Nombre: ${session.effectiveDisplayName}", color = Slate300, fontSize = 14.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Correo: ${session.email.ifBlank { "No disponible" }}",
-                        color = Slate400,
-                        fontSize = 14.sp
+                        text = "Nombre: ${session.effectiveDisplayName}",
+                        color = Slate300,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Teléfono: ${session.phone.ifBlank { "Sin registrar" }}",
+                        text = "Correo: ${session.email.ifBlank { "No disponible" }}",
                         color = Slate400,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Teléfono: ${session.phone.ifBlank { "Sin registrar" }}",
+                        color = Slate400,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -468,7 +495,7 @@ fun ProfileScreen(
                 iconTint = BrandBlue,
                 title = "Cambiar rol",
                 subtitle = "Modo actual: ${session.role.displayName}",
-                onClick = { showRoleDialog = true },
+                onClick = { viewModel.appStore.openModal(ViaKaabModal.RoleSwitcher) },
                 modifier = Modifier.padding(bottom = 12.dp)
             )
 
@@ -496,7 +523,7 @@ fun ProfileScreen(
                 border = BorderStroke(1.dp, BrandRed.copy(alpha = 0.38f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showLogoutConfirm = true }
+                    .clickable { viewModel.appStore.openModal(ViaKaabModal.LogoutConfirm) }
                     .testTag("profile_logout_button")
             ) {
                 Row(

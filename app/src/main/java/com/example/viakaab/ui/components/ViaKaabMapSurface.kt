@@ -26,6 +26,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,7 +41,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -92,6 +96,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.viakaab.BuildConfig
 import com.example.viakaab.data.CarrilloLandmark
+import com.example.viakaab.data.VerifiedLocationCatalog
 import com.example.viakaab.model.MapVehicleType
 import com.example.viakaab.model.OnlineMapUnit
 import com.example.viakaab.ui.theme.BrandBlue
@@ -320,54 +325,6 @@ private fun computeBearingDegrees(from: LatLng, to: LatLng): Float {
 private fun lerpBearingDegrees(fromDeg: Float, toDeg: Float, t: Float): Float {
     val delta = ((((toDeg - fromDeg) % 360f) + 540f) % 360f) - 180f
     return ((fromDeg + delta * t.coerceIn(0f, 1f)) + 360f) % 360f
-}
-
-private fun quadraticLatLng(p0: LatLng, p1: LatLng, p2: LatLng, t: Float): LatLng {
-    val u = 1.0 - t
-    val tt = t.toDouble() * t.toDouble()
-    val uu = u * u
-    val twoUt = 2.0 * u * t
-    return LatLng(
-        uu * p0.latitude + twoUt * p1.latitude + tt * p2.latitude,
-        uu * p0.longitude + twoUt * p1.longitude + tt * p2.longitude
-    )
-}
-
-private fun quadraticOffset(p0: Offset, p1: Offset, p2: Offset, t: Float): Offset {
-    val u = 1f - t
-    return Offset(
-        x = u * u * p0.x + 2f * u * t * p1.x + t * t * p2.x,
-        y = u * u * p0.y + 2f * u * t * p1.y + t * t * p2.y
-    )
-}
-
-private fun buildCurvedRoutePoints(start: LatLng, end: LatLng, steps: Int = 44): List<LatLng> {
-    val dLat = end.latitude - start.latitude
-    val dLng = end.longitude - start.longitude
-    val chord = hypot(dLat, dLng).coerceAtLeast(1e-6)
-    val curveLift = min(chord * 0.16, 0.012)
-    val nx = -dLng / chord
-    val ny = dLat / chord
-    val control = LatLng(
-        (start.latitude + end.latitude) * 0.5 + nx * curveLift,
-        (start.longitude + end.longitude) * 0.5 + ny * curveLift
-    )
-    return (0..steps).map { i ->
-        quadraticLatLng(start, control, end, i.toFloat() / steps)
-    }
-}
-
-private fun buildCanvasRouteControl(start: Offset, end: Offset): Offset {
-    val dx = end.x - start.x
-    val dy = end.y - start.y
-    val dist = hypot(dx, dy).coerceAtLeast(1f)
-    val lift = (dist * 0.16f).coerceIn(14f, 68f)
-    val nx = dy / dist
-    val ny = -dx / dist
-    return Offset(
-        x = (start.x + end.x) * 0.5f + nx * lift,
-        y = (start.y + end.y) * 0.5f + ny * lift
-    )
 }
 
 private fun easeInOutRoute(t: Float): Float {
@@ -696,7 +653,7 @@ private fun createDidiMotoDescriptor(context: Context): BitmapDescriptor {
 @SuppressLint("MissingPermission")
 @Composable
 fun ViaKaabInteractiveMap(
-    pickupLatLng: LatLng,
+    pickupLatLng: LatLng?,
     pickupTitle: String,
     pickupSnippet: String,
     destinationLatLng: LatLng?,
@@ -710,8 +667,11 @@ fun ViaKaabInteractiveMap(
     driverLatLng: LatLng? = null,
     driverLabel: String = "Unidad ViaKaab",
     isSearchingDrivers: Boolean = false,
+    isRouteCalculating: Boolean = false,
+    routeErrorMessage: String? = null,
+    onRetryRoute: (() -> Unit)? = null,
     etaMinutes: Int? = null,
-    topOverlayReserveDp: Dp = 90.dp,
+    topOverlayReserveDp: Dp = 96.dp,
     bottomOverlayReserveDp: Dp = 260.dp,
     badgeTopPaddingDp: Dp = 18.dp,
     showTopStatusPill: Boolean = true,
@@ -723,6 +683,7 @@ fun ViaKaabInteractiveMap(
     val context = LocalContext.current
     val density = LocalDensity.current
     val useGoogleMaps = remember(context) { hasConfiguredGoogleMapsKey(context) }
+    val defaultCameraCenter = remember { VerifiedLocationCatalog.mapCenterFcp.latLng }
 
     // Combine real online units + assigned driver (only if genuinely active; zero fake cars)
     val effectiveUnits = remember(onlineUnits, driverLatLng, driverLabel) {
@@ -800,17 +761,23 @@ fun ViaKaabInteractiveMap(
         var lastFramedRouteCount by remember { mutableIntStateOf(0) }
 
         LaunchedEffect(pickupLatLng, destinationLatLng, recenterTrigger) {
+            val currentPickup = pickupLatLng
+            if (currentPickup == null) {
+                cameraPickupAnchor = null
+                pickupAnchorVersion++
+                return@LaunchedEffect
+            }
             val anchor = cameraPickupAnchor
             val movedMeters = if (anchor != null) {
-                val dLat = pickupLatLng.latitude - anchor.latitude
-                val dLng = (pickupLatLng.longitude - anchor.longitude) *
-                    cos(Math.toRadians((pickupLatLng.latitude + anchor.latitude) * 0.5))
+                val dLat = currentPickup.latitude - anchor.latitude
+                val dLng = (currentPickup.longitude - anchor.longitude) *
+                    cos(Math.toRadians((currentPickup.latitude + anchor.latitude) * 0.5))
                 111_320.0 * hypot(dLat, dLng)
             } else {
                 Double.MAX_VALUE
             }
             if (anchor == null || movedMeters > 90.0 || lastFramedDest != destinationLatLng) {
-                cameraPickupAnchor = pickupLatLng
+                cameraPickupAnchor = currentPickup
                 pickupAnchorVersion++
             }
         }
@@ -846,36 +813,38 @@ fun ViaKaabInteractiveMap(
             }
             val topPadPx = with(density) { topOverlayReserveDp.roundToPx() }
             val bottomPadPx = with(density) { bottomOverlayReserveDp.roundToPx() }
-            val sidePadPx = with(density) { 12.dp.roundToPx() }
+            val sidePadPx = with(density) { 14.dp.roundToPx() }
             gMap.setPadding(sidePadPx, topPadPx, sidePadPx, bottomPadPx)
 
-            // Dual Uber/DiDi radar sonar circles around pickup point
-            sonarCircleOuter = gMap.addCircle(
-                CircleOptions()
-                    .center(pickupLatLng)
-                    .radius(90.0)
-                    .strokeWidth(3f)
-                    .strokeColor(BrandEmerald.copy(alpha = 0.55f).toArgb())
-                    .fillColor(BrandEmerald.copy(alpha = 0.14f).toArgb())
-            )
-            sonarCircleInner = gMap.addCircle(
-                CircleOptions()
-                    .center(pickupLatLng)
-                    .radius(45.0)
-                    .strokeWidth(2.5f)
-                    .strokeColor(BrandSkyTint.copy(alpha = 0.45f).toArgb())
-                    .fillColor(BrandBlue.copy(alpha = 0.10f).toArgb())
-            )
+            if (pickupLatLng != null) {
+                // Dual radar sonar circles around confirmed pickup point
+                sonarCircleOuter = gMap.addCircle(
+                    CircleOptions()
+                        .center(pickupLatLng)
+                        .radius(90.0)
+                        .strokeWidth(3f)
+                        .strokeColor(BrandEmerald.copy(alpha = 0.55f).toArgb())
+                        .fillColor(BrandEmerald.copy(alpha = 0.14f).toArgb())
+                )
+                sonarCircleInner = gMap.addCircle(
+                    CircleOptions()
+                        .center(pickupLatLng)
+                        .radius(45.0)
+                        .strokeWidth(2.5f)
+                        .strokeColor(BrandSkyTint.copy(alpha = 0.45f).toArgb())
+                        .fillColor(BrandBlue.copy(alpha = 0.10f).toArgb())
+                )
 
-            pickupMarker = gMap.addMarker(
-                MarkerOptions()
-                    .position(pickupLatLng)
-                    .title(pickupTitle)
-                    .snippet(pickupSnippet)
-                    .anchor(0.5f, 0.5f)
-                    .zIndex(5f)
-                    .icon(createUberPickupDescriptor(context))
-            )
+                pickupMarker = gMap.addMarker(
+                    MarkerOptions()
+                        .position(pickupLatLng)
+                        .title(pickupTitle)
+                        .snippet(pickupSnippet)
+                        .anchor(0.5f, 0.5f)
+                        .zIndex(5f)
+                        .icon(createUberPickupDescriptor(context))
+                )
+            }
 
             // Only render REAL active online drivers/delivery riders
             effectiveUnits.forEach { unit ->
@@ -904,10 +873,10 @@ fun ViaKaabInteractiveMap(
             }
 
             if (destinationLatLng != null) {
-                val initialRoutePoints = if (routePolylinePoints.size >= 2) {
+                val initialRoutePoints = if (pickupLatLng != null && routePolylinePoints.size >= 2) {
                     ensureRouteEndpointsAnchored(pickupLatLng, destinationLatLng, routePolylinePoints)
                 } else {
-                    buildCurvedRoutePoints(pickupLatLng, destinationLatLng, steps = 44)
+                    emptyList()
                 }
                 activeCurvedRoute = initialRoutePoints
 
@@ -921,47 +890,48 @@ fun ViaKaabInteractiveMap(
                         .icon(createUberDestinationDescriptor(context))
                 )
 
-                routeGlowPolyline = gMap.addPolyline(
-                    PolylineOptions()
-                        .addAll(initialRoutePoints)
-                        .color(routeColor.copy(alpha = 0.28f).toArgb())
-                        .width(22f)
-                        .jointType(JointType.ROUND)
-                        .startCap(RoundCap())
-                        .endCap(RoundCap())
-                        .zIndex(1f)
-                )
-                routeCorePolyline = gMap.addPolyline(
-                    PolylineOptions()
-                        .addAll(initialRoutePoints)
-                        .color(routeColor.toArgb())
-                        .width(10f)
-                        .jointType(JointType.ROUND)
-                        .startCap(RoundCap())
-                        .endCap(RoundCap())
-                        .zIndex(2f)
-                )
-                shimmerPolyline = gMap.addPolyline(
-                    PolylineOptions()
-                        .addAll(initialRoutePoints.take(8))
-                        .color(BrandSkyTint.copy(alpha = 0.92f).toArgb())
-                        .width(12f)
-                        .jointType(JointType.ROUND)
-                        .startCap(RoundCap())
-                        .endCap(RoundCap())
-                        .zIndex(3f)
-                )
+                if (initialRoutePoints.size >= 2) {
+                    routeGlowPolyline = gMap.addPolyline(
+                        PolylineOptions()
+                            .addAll(initialRoutePoints)
+                            .color(routeColor.copy(alpha = 0.28f).toArgb())
+                            .width(22f)
+                            .jointType(JointType.ROUND)
+                            .startCap(RoundCap())
+                            .endCap(RoundCap())
+                            .zIndex(1f)
+                    )
+                    routeCorePolyline = gMap.addPolyline(
+                        PolylineOptions()
+                            .addAll(initialRoutePoints)
+                            .color(routeColor.toArgb())
+                            .width(10f)
+                            .jointType(JointType.ROUND)
+                            .startCap(RoundCap())
+                            .endCap(RoundCap())
+                            .zIndex(2f)
+                    )
+                    shimmerPolyline = gMap.addPolyline(
+                        PolylineOptions()
+                            .addAll(initialRoutePoints.take(8))
+                            .color(BrandSkyTint.copy(alpha = 0.92f).toArgb())
+                            .width(12f)
+                            .jointType(JointType.ROUND)
+                            .startCap(RoundCap())
+                            .endCap(RoundCap())
+                            .zIndex(3f)
+                    )
+                }
 
                 lastFramedDest = destinationLatLng
                 lastFramedRouteCount = routePolylinePoints.size
                 runCatching {
-                    val builder = LatLngBounds.Builder()
-                        .include(pickupLatLng)
-                        .include(destinationLatLng)
+                    val builder = LatLngBounds.Builder().include(destinationLatLng)
+                    pickupLatLng?.let { builder.include(it) }
                     initialRoutePoints.forEach { builder.include(it) }
                     effectiveUnits.forEach { builder.include(LatLng(it.lat, it.lng)) }
                     val bounds = builder.build()
-                    val padPx = with(density) { 48.dp.roundToPx() }
+                    val padPx = with(density) { 56.dp.roundToPx() }
                     runCatching {
                         gMap.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, padPx))
                     }.onFailure {
@@ -976,10 +946,11 @@ fun ViaKaabInteractiveMap(
                 activeCurvedRoute = emptyList()
                 val camTarget = effectiveUnits.firstOrNull { it.isPrimary }?.let {
                     LatLng(it.lat, it.lng)
-                } ?: pickupLatLng
+                } ?: pickupLatLng ?: defaultCameraCenter
+                val zoomLevel = if (pickupLatLng == null && effectiveUnits.isEmpty()) 14.8f else 15.6f
                 val camPos = CameraPosition.Builder()
                     .target(camTarget)
-                    .zoom(15.6f)
+                    .zoom(zoomLevel)
                     .tilt(38f)
                     .build()
                 gMap.animateCamera(CameraUpdateFactory.newCameraPosition(camPos))
@@ -988,7 +959,7 @@ fun ViaKaabInteractiveMap(
 
         // Update pickup pin + sonar circles smoothly in-place without clearing markers or resetting camera
         LaunchedEffect(googleMapRef, pickupLatLng, pickupTitle, pickupSnippet) {
-            if (googleMapRef == null) return@LaunchedEffect
+            if (googleMapRef == null || pickupLatLng == null) return@LaunchedEffect
             pickupMarker?.apply {
                 position = pickupLatLng
                 title = pickupTitle
@@ -998,31 +969,76 @@ fun ViaKaabInteractiveMap(
             sonarCircleInner?.center = pickupLatLng
         }
 
-        // Smoothly update street route polylines in-place as route arrives or driver moves without clearing markers
+        // Smoothly update street route polylines in-place as real street route arrives
         LaunchedEffect(googleMapRef, routePolylinePoints, pickupLatLng, destinationLatLng) {
             val gMap = googleMapRef ?: return@LaunchedEffect
             if (destinationLatLng == null) return@LaunchedEffect
-            val updated = if (routePolylinePoints.size >= 2) {
+            val updated = if (pickupLatLng != null && routePolylinePoints.size >= 2) {
                 ensureRouteEndpointsAnchored(pickupLatLng, destinationLatLng, routePolylinePoints)
             } else {
-                buildCurvedRoutePoints(pickupLatLng, destinationLatLng, steps = 44)
+                emptyList()
             }
             activeCurvedRoute = updated
-            routeGlowPolyline?.points = updated
-            routeCorePolyline?.points = updated
+            if (updated.size >= 2) {
+                if (routeGlowPolyline == null) {
+                    routeGlowPolyline = gMap.addPolyline(
+                        PolylineOptions()
+                            .addAll(updated)
+                            .color(routeColor.copy(alpha = 0.28f).toArgb())
+                            .width(22f)
+                            .jointType(JointType.ROUND)
+                            .startCap(RoundCap())
+                            .endCap(RoundCap())
+                            .zIndex(1f)
+                    )
+                } else {
+                    routeGlowPolyline?.points = updated
+                }
+                if (routeCorePolyline == null) {
+                    routeCorePolyline = gMap.addPolyline(
+                        PolylineOptions()
+                            .addAll(updated)
+                            .color(routeColor.toArgb())
+                            .width(10f)
+                            .jointType(JointType.ROUND)
+                            .startCap(RoundCap())
+                            .endCap(RoundCap())
+                            .zIndex(2f)
+                    )
+                } else {
+                    routeCorePolyline?.points = updated
+                }
+                if (shimmerPolyline == null) {
+                    shimmerPolyline = gMap.addPolyline(
+                        PolylineOptions()
+                            .addAll(updated.take(8))
+                            .color(BrandSkyTint.copy(alpha = 0.92f).toArgb())
+                            .width(12f)
+                            .jointType(JointType.ROUND)
+                            .startCap(RoundCap())
+                            .endCap(RoundCap())
+                            .zIndex(3f)
+                    )
+                }
+            } else {
+                routeGlowPolyline?.remove()
+                routeCorePolyline?.remove()
+                shimmerPolyline?.remove()
+                routeGlowPolyline = null
+                routeCorePolyline = null
+                shimmerPolyline = null
+            }
 
-            // Frame route bounds cleanly once async street route points arrive for this destination
-            if (routePolylinePoints.size >= 2 &&
+            if (updated.size >= 2 &&
                 (lastFramedDest != destinationLatLng || lastFramedRouteCount < 2)
             ) {
                 lastFramedDest = destinationLatLng
                 lastFramedRouteCount = routePolylinePoints.size
                 runCatching {
-                    val builder = LatLngBounds.Builder()
-                        .include(pickupLatLng)
-                        .include(destinationLatLng)
+                    val builder = LatLngBounds.Builder().include(destinationLatLng)
+                    pickupLatLng?.let { builder.include(it) }
                     updated.forEach { builder.include(it) }
-                    val padPx = with(density) { 48.dp.roundToPx() }
+                    val padPx = with(density) { 56.dp.roundToPx() }
                     gMap.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), padPx))
                 }
             }
@@ -1101,8 +1117,8 @@ fun ViaKaabInteractiveMap(
                             gMap.moveCamera(
                                 CameraUpdateFactory.newCameraPosition(
                                     CameraPosition.Builder()
-                                        .target(pickupLatLng)
-                                        .zoom(15.6f)
+                                        .target(pickupLatLng ?: defaultCameraCenter)
+                                        .zoom(if (pickupLatLng == null) 14.8f else 15.6f)
                                         .tilt(38f)
                                         .build()
                                 )
@@ -1116,19 +1132,21 @@ fun ViaKaabInteractiveMap(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (showTopStatusPill) {
-                UberRouteStatusPill(
-                    onlineCount = effectiveUnits.size,
-                    isSearchingDrivers = isSearchingDrivers,
-                    hasAssignedDriver = effectiveUnits.any { it.isPrimary } && destinationLatLng != null && etaMinutes != null,
-                    etaMinutes = etaMinutes,
-                    driverLabel = driverLabel,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .statusBarsPadding()
-                        .padding(top = badgeTopPaddingDp, start = 16.dp)
-                )
-            }
+            MapTopStatusOverlay(
+                showTopStatusPill = showTopStatusPill,
+                onlineCount = effectiveUnits.size,
+                isSearchingDrivers = isSearchingDrivers,
+                hasAssignedDriver = effectiveUnits.any { it.isPrimary } && destinationLatLng != null && etaMinutes != null,
+                etaMinutes = etaMinutes,
+                driverLabel = driverLabel,
+                isRouteCalculating = isRouteCalculating,
+                routeErrorMessage = routeErrorMessage,
+                onRetryRoute = onRetryRoute,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = badgeTopPaddingDp, start = 16.dp, end = 16.dp)
+            )
         }
     } else {
         InteractiveCarrilloMapCanvas(
@@ -1143,6 +1161,9 @@ fun ViaKaabInteractiveMap(
             unitTweens = unitTweens,
             driverLabel = driverLabel,
             isSearchingDrivers = isSearchingDrivers,
+            isRouteCalculating = isRouteCalculating,
+            routeErrorMessage = routeErrorMessage,
+            onRetryRoute = onRetryRoute,
             etaMinutes = etaMinutes,
             topOverlayReserveDp = topOverlayReserveDp,
             bottomOverlayReserveDp = bottomOverlayReserveDp,
@@ -1152,6 +1173,101 @@ fun ViaKaabInteractiveMap(
             onMapTap = onMapTap,
             modifier = modifier
         )
+    }
+}
+
+@Composable
+private fun MapTopStatusOverlay(
+    showTopStatusPill: Boolean,
+    onlineCount: Int,
+    isSearchingDrivers: Boolean,
+    hasAssignedDriver: Boolean,
+    etaMinutes: Int?,
+    driverLabel: String,
+    isRouteCalculating: Boolean,
+    routeErrorMessage: String?,
+    onRetryRoute: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        if (showTopStatusPill) {
+            UberRouteStatusPill(
+                onlineCount = onlineCount,
+                isSearchingDrivers = isSearchingDrivers,
+                hasAssignedDriver = hasAssignedDriver,
+                etaMinutes = etaMinutes,
+                driverLabel = driverLabel
+            )
+        }
+        if (isRouteCalculating) {
+            if (showTopStatusPill) {
+                Spacer(modifier = Modifier.size(6.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PureBlack.copy(alpha = 0.88f))
+                    .border(1.dp, BrandBlue.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CircularProgressIndicator(
+                    color = BrandBlue,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(modifier = Modifier.width(7.dp))
+                Text(
+                    text = "Calculando ruta...",
+                    color = PureWhite,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        } else if (!routeErrorMessage.isNullOrBlank()) {
+            if (showTopStatusPill) {
+                Spacer(modifier = Modifier.size(6.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(PureBlack.copy(alpha = 0.92f))
+                    .border(1.dp, BrandRed.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                    .let { base ->
+                        if (onRetryRoute != null) base.clickable { onRetryRoute() } else base
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = BrandRed,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = routeErrorMessage,
+                    color = PureWhite,
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (onRetryRoute != null) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Reintentar ruta",
+                        tint = BrandEmerald,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1325,7 +1441,7 @@ private fun worldTileToLatLng(tileX: Double, tileY: Double, zoom: Double): LatLn
 
 @Composable
 private fun InteractiveCarrilloMapCanvas(
-    pickupLatLng: LatLng,
+    pickupLatLng: LatLng?,
     pickupTitle: String,
     destinationLatLng: LatLng?,
     destinationTitle: String,
@@ -1336,6 +1452,9 @@ private fun InteractiveCarrilloMapCanvas(
     unitTweens: Map<String, UnitTelemetryTween>,
     driverLabel: String,
     isSearchingDrivers: Boolean,
+    isRouteCalculating: Boolean,
+    routeErrorMessage: String?,
+    onRetryRoute: (() -> Unit)?,
     etaMinutes: Int?,
     topOverlayReserveDp: Dp,
     bottomOverlayReserveDp: Dp,
@@ -1347,6 +1466,8 @@ private fun InteractiveCarrilloMapCanvas(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val defaultCenter = remember { VerifiedLocationCatalog.mapCenterFcp.latLng }
+    val anchorLatLng = pickupLatLng ?: destinationLatLng ?: effectiveUnits.firstOrNull()?.let { LatLng(it.lat, it.lng) } ?: defaultCenter
     var elapsedSeconds by remember { mutableFloatStateOf(0f) }
     var nowWallNanos by remember { mutableStateOf(System.nanoTime()) }
     LaunchedEffect(Unit) {
@@ -1374,11 +1495,11 @@ private fun InteractiveCarrilloMapCanvas(
         zoomDelta = 0.0
     }
 
-    // Compute geographic framing bounds from active route & units
-    var rawMinLat = min(pickupLatLng.latitude, destinationLatLng?.latitude ?: pickupLatLng.latitude)
-    var rawMaxLat = max(pickupLatLng.latitude, destinationLatLng?.latitude ?: pickupLatLng.latitude)
-    var rawMinLng = min(pickupLatLng.longitude, destinationLatLng?.longitude ?: pickupLatLng.longitude)
-    var rawMaxLng = max(pickupLatLng.longitude, destinationLatLng?.longitude ?: pickupLatLng.longitude)
+    // Compute geographic framing bounds from active origin, destination, real street route & units
+    var rawMinLat = min(anchorLatLng.latitude, destinationLatLng?.latitude ?: anchorLatLng.latitude)
+    var rawMaxLat = max(anchorLatLng.latitude, destinationLatLng?.latitude ?: anchorLatLng.latitude)
+    var rawMinLng = min(anchorLatLng.longitude, destinationLatLng?.longitude ?: anchorLatLng.longitude)
+    var rawMaxLng = max(anchorLatLng.longitude, destinationLatLng?.longitude ?: anchorLatLng.longitude)
 
     if (destinationLatLng != null && routePolylinePoints.size >= 2) {
         routePolylinePoints.forEach { pt ->
@@ -1585,15 +1706,15 @@ private fun InteractiveCarrilloMapCanvas(
                 }
             }
 
-            val originPos = toOffset(pickupLatLng)
+            val originPos = pickupLatLng?.let { toOffset(it) }
 
-            // Street-by-street or curved fallback route with outer glow + sweeping animated light pulse
+            // Draw real street polyline ONLY when actual road route points exist
             if (destinationLatLng != null) {
                 val destPos = toOffset(destinationLatLng)
                 val glowStrokePx = 10.dp.toPx()
                 val coreStrokePx = 4.2.dp.toPx()
                 val shimmerStrokePx = 4.8.dp.toPx()
-                if (routePolylinePoints.size >= 2) {
+                if (originPos != null && routePolylinePoints.size >= 2) {
                     val rawOffsets = routePolylinePoints.map { toOffset(it) }
                     val streetOffsets = buildList {
                         if ((rawOffsets.first() - originPos).getDistance() > 3f) {
@@ -1631,40 +1752,6 @@ private fun InteractiveCarrilloMapCanvas(
                             for (i in (startIdx + 1)..endIdx) {
                                 lineTo(streetOffsets[i].x, streetOffsets[i].y)
                             }
-                        }
-                        drawPath(
-                            path = shimmerPath,
-                            color = BrandSkyTint.copy(alpha = 0.92f),
-                            style = Stroke(width = shimmerStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                    }
-                } else {
-                    val controlPos = buildCanvasRouteControl(originPos, destPos)
-
-                    val routePath = Path().apply {
-                        moveTo(originPos.x, originPos.y)
-                        quadraticTo(controlPos.x, controlPos.y, destPos.x, destPos.y)
-                    }
-                    drawPath(
-                        path = routePath,
-                        color = routeColor.copy(alpha = 0.28f),
-                        style = Stroke(width = glowStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-                    drawPath(
-                        path = routePath,
-                        color = routeColor,
-                        style = Stroke(width = coreStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
-
-                    val pulseStart = (routeShimmerT - 0.22f).coerceIn(0f, 1f)
-                    val pulseEnd = routeShimmerT.coerceIn(0f, 1f)
-                    if (pulseEnd > pulseStart + 0.01f) {
-                        val shimmerPath = Path()
-                        val steps = 16
-                        for (s in 0..steps) {
-                            val t = pulseStart + (pulseEnd - pulseStart) * (s / steps.toFloat())
-                            val pt = quadraticOffset(originPos, controlPos, destPos, t)
-                            if (s == 0) shimmerPath.moveTo(pt.x, pt.y) else shimmerPath.lineTo(pt.x, pt.y)
                         }
                         drawPath(
                             path = shimmerPath,
@@ -1717,31 +1804,33 @@ private fun InteractiveCarrilloMapCanvas(
                 )
             }
 
-            // Dual Uber/DiDi Radar Sonar Waves around Pickup Puck (density-scaled)
-            val baseSonarPx = 10.dp.toPx()
-            val maxSonarPx = if (isSearchingDrivers) 72.dp.toPx() else 38.dp.toPx()
-            drawCircle(
-                color = BrandEmerald.copy(alpha = (1f - sonarWave1) * 0.22f),
-                radius = baseSonarPx + sonarWave1 * maxSonarPx,
-                center = originPos
-            )
-            drawCircle(
-                color = BrandEmerald.copy(alpha = (1f - sonarWave1) * 0.55f),
-                radius = baseSonarPx + sonarWave1 * maxSonarPx,
-                center = originPos,
-                style = Stroke(width = 1.6.dp.toPx())
-            )
-            drawCircle(
-                color = BrandSkyTint.copy(alpha = (1f - sonarWave2) * 0.42f),
-                radius = baseSonarPx + sonarWave2 * maxSonarPx,
-                center = originPos,
-                style = Stroke(width = 1.3.dp.toPx())
-            )
+            if (originPos != null) {
+                // Dual Radar Sonar Waves around confirmed Pickup Puck
+                val baseSonarPx = 10.dp.toPx()
+                val maxSonarPx = if (isSearchingDrivers) 72.dp.toPx() else 38.dp.toPx()
+                drawCircle(
+                    color = BrandEmerald.copy(alpha = (1f - sonarWave1) * 0.22f),
+                    radius = baseSonarPx + sonarWave1 * maxSonarPx,
+                    center = originPos
+                )
+                drawCircle(
+                    color = BrandEmerald.copy(alpha = (1f - sonarWave1) * 0.55f),
+                    radius = baseSonarPx + sonarWave1 * maxSonarPx,
+                    center = originPos,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+                drawCircle(
+                    color = BrandSkyTint.copy(alpha = (1f - sonarWave2) * 0.42f),
+                    radius = baseSonarPx + sonarWave2 * maxSonarPx,
+                    center = originPos,
+                    style = Stroke(width = 1.3.dp.toPx())
+                )
 
-            // Live GPS Pickup Puck (density-scaled)
-            drawCircle(color = PureBlack, radius = 9.5.dp.toPx(), center = originPos)
-            drawCircle(color = PureWhite, radius = 7.2.dp.toPx(), center = originPos)
-            drawCircle(color = BrandEmerald, radius = 4.dp.toPx(), center = originPos)
+                // Live GPS / Verified Pickup Puck
+                drawCircle(color = PureBlack, radius = 9.5.dp.toPx(), center = originPos)
+                drawCircle(color = PureWhite, radius = 7.2.dp.toPx(), center = originPos)
+                drawCircle(color = BrandEmerald, radius = 4.dp.toPx(), center = originPos)
+            }
 
             // Render ONLY REAL online drivers / delivery riders with smooth telemetry interpolation
             effectiveUnits.forEach { unit ->
@@ -1796,7 +1885,7 @@ private fun InteractiveCarrilloMapCanvas(
             )
         }
 
-        val originPos = toOffset(pickupLatLng)
+        val originPos = pickupLatLng?.let { toOffset(it) }
         val destPos = destinationLatLng?.let { toOffset(it) }
         val unitOffsets = effectiveUnits.map { unit ->
             val tween = unitTweens[unit.id]
@@ -1812,7 +1901,7 @@ private fun InteractiveCarrilloMapCanvas(
             val pos = toOffset(landmark.latLng)
             val insideSafeViewport = pos.x in edgeMarginPx..(totalWidthPx - edgeMarginPx) &&
                 pos.y in minSafeYPx..maxSafeBottomPx
-            val clearOfOrigin = (pos - originPos).getDistance() > landmarkClearancePx
+            val clearOfOrigin = originPos == null || (pos - originPos).getDistance() > landmarkClearancePx
             val clearOfDest = destPos == null || (pos - destPos).getDistance() > landmarkClearancePx
             val clearOfUnits = unitOffsets.all { (_, uPos) -> (pos - uPos).getDistance() > landmarkClearancePx }
             val clearOfSiblings = visibleLandmarks.all { (_, sPos) -> (pos - sPos).getDistance() > siblingClearancePx }
@@ -1866,48 +1955,50 @@ private fun InteractiveCarrilloMapCanvas(
         }
 
         // Pickup Label (clamped cleanly inside screen bounds without overlapping puck)
-        val placePickupBelow = destPos == null || originPos.y >= destPos.y
-        val pickupSize = labelSizes["pickup_label"]
-        val pickupHalfW = (pickupSize?.width ?: with(density) { 120.dp.roundToPx() }) / 2f
-        val pickupH = (pickupSize?.height ?: with(density) { 26.dp.roundToPx() }).toFloat()
-        val puckGapPx = with(density) { 13.dp.toPx() }
-        val pickupDesiredY = if (placePickupBelow) {
-            originPos.y + puckGapPx
-        } else {
-            originPos.y - puckGapPx - pickupH
-        }
-        Row(
-            modifier = Modifier
-                .onSizeChanged { labelSizes["pickup_label"] = it }
-                .offset {
-                    clampLabelOffset(
-                        desiredX = originPos.x - pickupHalfW,
-                        desiredY = pickupDesiredY,
-                        sizeKey = "pickup_label"
-                    )
-                }
-                .widthIn(max = 175.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(PureBlack.copy(alpha = 0.90f))
-                .border(1.dp, BrandEmerald.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
+        if (originPos != null) {
+            val placePickupBelow = destPos == null || originPos.y >= destPos.y
+            val pickupSize = labelSizes["pickup_label"]
+            val pickupHalfW = (pickupSize?.width ?: with(density) { 120.dp.roundToPx() }) / 2f
+            val pickupH = (pickupSize?.height ?: with(density) { 26.dp.roundToPx() }).toFloat()
+            val puckGapPx = with(density) { 13.dp.toPx() }
+            val pickupDesiredY = if (placePickupBelow) {
+                originPos.y + puckGapPx
+            } else {
+                originPos.y - puckGapPx - pickupH
+            }
+            Row(
                 modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(BrandEmerald)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = pickupTitle,
-                color = PureWhite,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                    .onSizeChanged { labelSizes["pickup_label"] = it }
+                    .offset {
+                        clampLabelOffset(
+                            desiredX = originPos.x - pickupHalfW,
+                            desiredY = pickupDesiredY,
+                            sizeKey = "pickup_label"
+                        )
+                    }
+                    .widthIn(max = 175.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(PureBlack.copy(alpha = 0.90f))
+                    .border(1.dp, BrandEmerald.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(BrandEmerald)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = pickupTitle,
+                    color = PureWhite,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // Destination Label (clamped cleanly above or below square pin without hiding it)
@@ -1917,7 +2008,7 @@ private fun InteractiveCarrilloMapCanvas(
             val destH = (destSize?.height ?: with(density) { 26.dp.roundToPx() }).toFloat()
             val pinTotalHeightPx = with(density) { 35.dp.toPx() }
             val pinClearancePx = with(density) { 6.dp.toPx() }
-            val destDesiredY = if (originPos.y >= destPos.y) {
+            val destDesiredY = if (originPos == null || originPos.y >= destPos.y) {
                 destPos.y - pinTotalHeightPx - destH - pinClearancePx
             } else {
                 destPos.y + with(density) { 10.dp.toPx() }
@@ -2010,19 +2101,21 @@ private fun InteractiveCarrilloMapCanvas(
             }
         }
 
-        if (showTopStatusPill) {
-            UberRouteStatusPill(
-                onlineCount = effectiveUnits.size,
-                isSearchingDrivers = isSearchingDrivers,
-                hasAssignedDriver = effectiveUnits.any { it.isPrimary } && destinationLatLng != null && etaMinutes != null,
-                etaMinutes = etaMinutes,
-                driverLabel = driverLabel,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = badgeTopPaddingDp, start = 16.dp)
-            )
-        }
+        MapTopStatusOverlay(
+            showTopStatusPill = showTopStatusPill,
+            onlineCount = effectiveUnits.size,
+            isSearchingDrivers = isSearchingDrivers,
+            hasAssignedDriver = effectiveUnits.any { it.isPrimary } && destinationLatLng != null && etaMinutes != null,
+            etaMinutes = etaMinutes,
+            driverLabel = driverLabel,
+            isRouteCalculating = isRouteCalculating,
+            routeErrorMessage = routeErrorMessage,
+            onRetryRoute = onRetryRoute,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(top = badgeTopPaddingDp, start = 16.dp, end = 16.dp)
+        )
 
         // Discreet map attribution cleanly above bottom overlay
         Text(

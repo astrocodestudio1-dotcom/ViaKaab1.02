@@ -1,7 +1,9 @@
 package com.example.viakaab.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -103,11 +105,16 @@ import com.example.viakaab.R
 import com.example.viakaab.data.CarrilloCommerceCatalog
 import com.example.viakaab.model.EatsCategory
 import com.example.viakaab.model.LocalCommerce
+import com.example.viakaab.model.LocationState
+import com.example.viakaab.model.MainTab
 import com.example.viakaab.model.ScheduledRide
 import com.example.viakaab.model.ServiceMode
+import com.example.viakaab.model.StatusBannerTone
 import com.example.viakaab.model.UserRole
+import com.example.viakaab.model.ViaKaabModal
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
+import com.example.viakaab.ui.theme.BrandRed
 import com.example.viakaab.ui.theme.BrandSky
 import com.example.viakaab.ui.theme.BrandSkyTint
 import com.example.viakaab.ui.theme.PureWhite
@@ -120,6 +127,7 @@ import com.example.viakaab.ui.theme.Slate900
 import com.example.viakaab.ui.theme.Slate950
 import com.example.viakaab.ui.theme.UberCard
 import com.example.viakaab.ui.theme.UberStroke
+import com.example.viakaab.util.ViaKaabValidation
 import com.example.viakaab.viewmodel.MainAppViewModel
 
 @Composable
@@ -138,17 +146,28 @@ fun MainContainerScreen(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    var showScheduleDialog by rememberSaveable { mutableStateOf(false) }
     val tabStateHolder = rememberSaveableStateHolder()
 
+    val globalState by viewModel.appStore.state.collectAsStateWithLifecycle()
     val session by viewModel.session.collectAsStateWithLifecycle()
     val trips by viewModel.trips.collectAsStateWithLifecycle()
     val scheduledRides by viewModel.scheduledRides.collectAsStateWithLifecycle()
     val inboxMessages by viewModel.inboxMessages.collectAsStateWithLifecycle()
     val passengerRating by viewModel.passengerRating.collectAsStateWithLifecycle()
+    val walletBalanceMxn by viewModel.walletBalanceMxn.collectAsStateWithLifecycle()
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
     val unreadCount = inboxMessages.count { it.isUnread }
+
+    val selectedTab = globalState.activeTab
+    val activeModal = globalState.activeModal
+
+    BackHandler(enabled = activeModal != null || selectedTab != MainTab.HOME) {
+        if (activeModal != null) {
+            viewModel.appStore.dismissModal()
+        } else if (selectedTab != MainTab.HOME) {
+            viewModel.appStore.selectTab(MainTab.HOME)
+        }
+    }
 
     LaunchedEffect(actionState.message) {
         actionState.message?.let { msg ->
@@ -157,7 +176,7 @@ fun MainContainerScreen(
         }
     }
 
-    if (showScheduleDialog) {
+    if (activeModal is ViaKaabModal.ScheduleRide) {
         ScheduleRideDialog(
             scheduledRides = scheduledRides,
             onSchedule = { dest, date, time, mode ->
@@ -165,10 +184,10 @@ fun MainContainerScreen(
             },
             onCancelRide = viewModel::cancelScheduledRide,
             onLaunchNow = { mode ->
-                showScheduleDialog = false
+                viewModel.appStore.dismissModal()
                 onOpenPassengerMap(mode, "")
             },
-            onDismiss = { showScheduleDialog = false }
+            onDismiss = viewModel.appStore::dismissModal
         )
     }
 
@@ -184,32 +203,32 @@ fun MainContainerScreen(
                     windowInsets = WindowInsets.navigationBars
                 ) {
                 NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    selected = selectedTab == MainTab.HOME,
+                    onClick = { viewModel.appStore.selectTab(MainTab.HOME) },
                     icon = { Icon(Icons.Default.Home, contentDescription = "Inicio") },
                     label = { Text("Inicio", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     colors = navItemColors(),
                     modifier = Modifier.testTag("tab_home")
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    selected = selectedTab == MainTab.SERVICES,
+                    onClick = { viewModel.appStore.selectTab(MainTab.SERVICES) },
                     icon = { Icon(Icons.Default.GridView, contentDescription = "Opciones") },
                     label = { Text("Opciones", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     colors = navItemColors(),
                     modifier = Modifier.testTag("tab_options")
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
+                    selected = selectedTab == MainTab.ACTIVITY,
+                    onClick = { viewModel.appStore.selectTab(MainTab.ACTIVITY) },
                     icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Actividad") },
                     label = { Text("Actividad", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     colors = navItemColors(),
                     modifier = Modifier.testTag("tab_activity")
                 )
                 NavigationBarItem(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
+                    selected = selectedTab == MainTab.ACCOUNT,
+                    onClick = { viewModel.appStore.selectTab(MainTab.ACCOUNT) },
                     icon = {
                         BadgedBox(
                             badge = {
@@ -238,49 +257,116 @@ fun MainContainerScreen(
                 .statusBarsPadding(),
             contentAlignment = Alignment.TopCenter
         ) {
-            tabStateHolder.SaveableStateProvider(selectedTab) {
-                when (selectedTab) {
-                    0 -> HomeTabContent(
-                        scheduledCount = scheduledRides.size,
-                        onOpenPassengerMap = onOpenPassengerMap,
-                        onOpenQuickDestination = onOpenQuickDestination,
-                        onOpenEatsMarketplace = onOpenEatsMarketplace,
-                        onOpenSchedule = { showScheduleDialog = true }
-                    )
-                    1 -> ServicesTabContent(
-                        onOpenPassengerMap = onOpenPassengerMap,
-                        onOpenEatsMarketplace = onOpenEatsMarketplace,
-                        onOpenSchedule = { showScheduleDialog = true }
-                    )
-                    2 -> ActivityTabContent(
-                        trips = trips,
-                        scheduledRides = scheduledRides,
-                        onRepeatTrip = { mode -> onOpenPassengerMap(mode, "") },
-                        onCancelScheduled = viewModel::cancelScheduledRide,
-                        onRequestTrip = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
-                    )
-                    3 -> AccountTabContent(
-                        session = session,
-                        passengerRating = passengerRating,
-                        inboxMessages = inboxMessages,
-                        onMarkInboxRead = viewModel::markInboxRead,
-                        onOpenProfile = onOpenProfile,
-                        onOpenSupport = onOpenSupport,
-                        onOpenPaymentMethods = onOpenPaymentMethods,
-                        onOpenTerms = onOpenTerms,
-                        onOpenGeminiChat = onOpenGeminiChat,
-                        onOpenDriverProfile = onOpenDriverProfile,
-                        onSwitchRole = { newRole: UserRole ->
-                            viewModel.switchRole(newRole)
-                            if (newRole.isDriverRole) {
-                                onOpenDriverMap()
-                            }
-                        },
-                        onLogout = {
-                            viewModel.logout()
-                            onLogout()
+            Column(modifier = Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                val banner = globalState.statusBanner
+                AnimatedVisibility(visible = banner != null) {
+                    banner?.let { activeBanner ->
+                        val toneColor = when (activeBanner.tone) {
+                            StatusBannerTone.SUCCESS -> BrandEmerald
+                            StatusBannerTone.WARNING -> Color(0xFFF59E0B)
+                            StatusBannerTone.ERROR -> BrandRed
+                            StatusBannerTone.INFO -> BrandSkyTint
                         }
-                    )
+                        Surface(
+                            color = Slate900,
+                            border = BorderStroke(1.dp, toneColor.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 600.dp)
+                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                .clickable { viewModel.appStore.dismissBanner() }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(toneColor)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = activeBanner.message,
+                                    color = PureWhite,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Cerrar",
+                                    color = toneColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    tabStateHolder.SaveableStateProvider(selectedTab.name) {
+                        when (selectedTab) {
+                            MainTab.HOME -> HomeTabContent(
+                                locationState = globalState.userLocation,
+                                scheduledCount = scheduledRides.size,
+                                onOpenPassengerMap = onOpenPassengerMap,
+                                onOpenQuickDestination = onOpenQuickDestination,
+                                onOpenEatsMarketplace = onOpenEatsMarketplace,
+                                onOpenSchedule = { viewModel.appStore.openModal(ViaKaabModal.ScheduleRide) }
+                            )
+                            MainTab.SERVICES -> ServicesTabContent(
+                                onOpenPassengerMap = onOpenPassengerMap,
+                                onOpenEatsMarketplace = onOpenEatsMarketplace,
+                                onOpenSchedule = { viewModel.appStore.openModal(ViaKaabModal.ScheduleRide) }
+                            )
+                            MainTab.ACTIVITY -> ActivityTabContent(
+                                trips = trips,
+                                scheduledRides = scheduledRides,
+                                onRepeatTrip = { mode -> onOpenPassengerMap(mode, "") },
+                                onCancelScheduled = viewModel::cancelScheduledRide,
+                                onRequestTrip = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
+                            )
+                            MainTab.ACCOUNT -> AccountTabContent(
+                                session = session,
+                                passengerRating = passengerRating,
+                                walletBalanceMxn = walletBalanceMxn,
+                                inboxMessages = inboxMessages,
+                                activeModal = activeModal,
+                                onOpenModal = viewModel.appStore::openModal,
+                                onDismissModal = viewModel.appStore::dismissModal,
+                                onMarkInboxRead = viewModel::markInboxRead,
+                                onOpenProfile = onOpenProfile,
+                                onOpenSupport = onOpenSupport,
+                                onOpenPaymentMethods = onOpenPaymentMethods,
+                                onOpenTerms = onOpenTerms,
+                                onOpenGeminiChat = onOpenGeminiChat,
+                                onOpenDriverProfile = onOpenDriverProfile,
+                                onSwitchRole = { newRole: UserRole ->
+                                    viewModel.switchRole(newRole)
+                                    if (newRole.isDriverRole) {
+                                        onOpenDriverMap()
+                                    }
+                                },
+                                onLogout = {
+                                    viewModel.logout()
+                                    onLogout()
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -298,6 +384,7 @@ private fun navItemColors() = NavigationBarItemDefaults.colors(
 
 @Composable
 private fun HomeTabContent(
+    locationState: LocationState,
     scheduledCount: Int,
     onOpenPassengerMap: (ServiceMode, String) -> Unit,
     onOpenQuickDestination: (ServiceMode, String) -> Unit,
@@ -315,6 +402,20 @@ private fun HomeTabContent(
         ),
         label = "home_gps_dot"
     )
+
+    val topLocationLabel = when (locationState) {
+        is LocationState.LiveGps ->
+            "En vivo · ${ViaKaabValidation.formatAccuracyMeters(locationState.accuracyMeters)}"
+        is LocationState.SelectedReference ->
+            "Punto: ${locationState.label}"
+        is LocationState.Unavailable ->
+            "Felipe Carrillo Puerto · Toca para ubicar"
+    }
+    val topLocationDotColor = when (locationState) {
+        is LocationState.LiveGps -> BrandEmerald.copy(alpha = gpsDotAlpha)
+        is LocationState.SelectedReference -> BrandSkyTint
+        is LocationState.Unavailable -> Slate400
+    }
 
     Column(
         modifier = Modifier
@@ -348,7 +449,7 @@ private fun HomeTabContent(
                     modifier = Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(BrandEmerald.copy(alpha = gpsDotAlpha))
+                        .background(topLocationDotColor)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Icon(
@@ -359,10 +460,13 @@ private fun HomeTabContent(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Felipe Carrillo Puerto · GPS",
+                    text = topLocationLabel,
                     color = PureWhite,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -432,8 +536,11 @@ private fun HomeTabContent(
                         Text(
                             text = "ViaKaab",
                             color = if (!showEatsTab) PureWhite else Slate400,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -458,8 +565,11 @@ private fun HomeTabContent(
                         Text(
                             text = "ViaKaab Eats",
                             color = if (showEatsTab) PureWhite else Slate400,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -520,7 +630,14 @@ private fun HomeTabContent(
                                 border = BorderStroke(1.dp, UberStroke),
                                 modifier = Modifier.height(44.dp)
                             ) {
-                                Text("Más tarde", color = PureWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Más tarde",
+                                    color = PureWhite,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }

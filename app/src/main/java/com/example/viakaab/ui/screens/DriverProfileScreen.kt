@@ -1,6 +1,7 @@
 package com.example.viakaab.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.viakaab.model.UserRole
+import com.example.viakaab.model.ViaKaabModal
 import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandRed
@@ -97,6 +99,7 @@ fun DriverProfileScreen(
 ) {
     val context = LocalContext.current
     val session by viewModel.session.collectAsStateWithLifecycle()
+    val globalState by viewModel.appStore.state.collectAsStateWithLifecycle()
     val docStatus by viewModel.docStatus.collectAsStateWithLifecycle()
     val savedVehicle by viewModel.vehicleInfo.collectAsStateWithLifecycle()
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
@@ -106,8 +109,17 @@ fun DriverProfileScreen(
     var year by rememberSaveable { mutableStateOf(savedVehicle.year) }
     var plate by rememberSaveable { mutableStateOf(savedVehicle.plate) }
     var vehicleType by rememberSaveable { mutableStateOf(savedVehicle.vehicleType) }
-    var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
-    var showRoleDialog by rememberSaveable { mutableStateOf(false) }
+    val activeModal = globalState.activeModal
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            viewModel.appStore.dismissModal()
+        }
+    }
+
+    BackHandler(enabled = activeModal != null) {
+        viewModel.appStore.dismissModal()
+    }
 
     LaunchedEffect(savedVehicle) {
         if (brand.isEmpty() && savedVehicle.brand.isNotEmpty()) brand = savedVehicle.brand
@@ -140,9 +152,9 @@ fun DriverProfileScreen(
         }
     }
 
-    if (showLogoutConfirm) {
+    if (activeModal is ViaKaabModal.LogoutConfirm) {
         AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
+            onDismissRequest = viewModel.appStore::dismissModal,
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -150,7 +162,7 @@ fun DriverProfileScreen(
             text = { Text("¿Estás seguro de que deseas salir?") },
             confirmButton = {
                 TextButton(onClick = {
-                    showLogoutConfirm = false
+                    viewModel.appStore.dismissModal()
                     viewModel.logout()
                     onLogout()
                 }) {
@@ -158,21 +170,21 @@ fun DriverProfileScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) {
+                TextButton(onClick = viewModel.appStore::dismissModal) {
                     Text("Cancelar", color = Slate400)
                 }
             }
         )
     }
 
-    if (showRoleDialog) {
+    if (activeModal is ViaKaabModal.RoleSwitcher) {
         RoleSwitcherDialog(
             currentRole = session.role,
             onSelectRole = { role ->
-                showRoleDialog = false
+                viewModel.appStore.dismissModal()
                 onSwitchRole(role)
             },
-            onDismiss = { showRoleDialog = false }
+            onDismiss = viewModel.appStore::dismissModal
         )
     }
 
@@ -254,12 +266,16 @@ fun DriverProfileScreen(
                                 text = session.effectiveDisplayName,
                                 color = PureWhite,
                                 fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = session.email.ifBlank { "No disponible" },
                                 color = Slate300,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -293,7 +309,15 @@ fun DriverProfileScreen(
                             FilterChip(
                                 selected = isSelected,
                                 onClick = { onSwitchRole(r) },
-                                label = { Text(r.displayName, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                                label = {
+                                    Text(
+                                        text = r.displayName,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = Slate900,
                                     labelColor = Slate300,
@@ -544,7 +568,7 @@ fun DriverProfileScreen(
             }
 
             OutlinedButton(
-                onClick = { showRoleDialog = true },
+                onClick = { viewModel.appStore.openModal(ViaKaabModal.RoleSwitcher) },
                 border = BorderStroke(1.dp, Slate700),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -582,7 +606,7 @@ fun DriverProfileScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { showLogoutConfirm = true }
+                    .clickable { viewModel.appStore.openModal(ViaKaabModal.LogoutConfirm) }
                     .padding(vertical = 14.dp)
                     .testTag("driver_logout_button")
             )

@@ -80,6 +80,7 @@ import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.TripRecord
 import com.example.viakaab.model.UserRole
 import com.example.viakaab.model.UserSession
+import com.example.viakaab.model.ViaKaabModal
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandRed
@@ -93,6 +94,7 @@ import com.example.viakaab.ui.theme.Slate700
 import com.example.viakaab.ui.theme.Slate800
 import com.example.viakaab.ui.theme.Slate900
 import com.example.viakaab.ui.theme.Slate950
+import com.example.viakaab.util.ViaKaabValidation
 
 @Composable
 fun ActivityTabContent(
@@ -116,7 +118,7 @@ fun ActivityTabContent(
                 .fillMaxWidth()
                 .padding(bottom = 16.dp)
         ) {
-            val useStackedHeader = maxWidth < 310.dp || fontScale > 1.25f
+            val useStackedHeader = maxWidth < 330.dp || fontScale > 1.15f
             if (useStackedHeader) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -412,7 +414,11 @@ fun ActivityTabContent(
 fun AccountTabContent(
     session: UserSession,
     passengerRating: PassengerRatingState,
+    walletBalanceMxn: Int,
     inboxMessages: List<InboxMessage>,
+    activeModal: ViaKaabModal?,
+    onOpenModal: (ViaKaabModal) -> Unit,
+    onDismissModal: () -> Unit,
     onMarkInboxRead: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenSupport: () -> Unit,
@@ -423,25 +429,17 @@ fun AccountTabContent(
     onSwitchRole: (UserRole) -> Unit,
     onLogout: () -> Unit
 ) {
-    var showLogoutConfirm by rememberSaveable { mutableStateOf(false) }
-    var showInboxDialog by rememberSaveable { mutableStateOf(false) }
-    var showIncentivesDialog by rememberSaveable { mutableStateOf(false) }
-    var showRoleSwitcherDialog by rememberSaveable { mutableStateOf(false) }
-
     val unreadCount = inboxMessages.count { it.isUnread }
 
     DisposableEffect(Unit) {
         onDispose {
-            showLogoutConfirm = false
-            showInboxDialog = false
-            showIncentivesDialog = false
-            showRoleSwitcherDialog = false
+            onDismissModal()
         }
     }
 
-    if (showLogoutConfirm) {
+    if (activeModal is ViaKaabModal.LogoutConfirm) {
         AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
+            onDismissRequest = onDismissModal,
             properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
             containerColor = Slate900,
             titleContentColor = PureWhite,
@@ -450,23 +448,23 @@ fun AccountTabContent(
             text = { Text("¿Estás seguro de que deseas salir?") },
             confirmButton = {
                 TextButton(onClick = {
-                    showLogoutConfirm = false
+                    onDismissModal()
                     onLogout()
                 }) {
                     Text("Sí, salir", color = BrandRed, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) {
+                TextButton(onClick = onDismissModal) {
                     Text("Cancelar", color = Slate400)
                 }
             }
         )
     }
 
-    if (showInboxDialog) {
+    if (activeModal is ViaKaabModal.Inbox) {
         AlertDialog(
-            onDismissRequest = { showInboxDialog = false },
+            onDismissRequest = onDismissModal,
             properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
             containerColor = Slate900,
             titleContentColor = PureWhite,
@@ -534,16 +532,16 @@ fun AccountTabContent(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showInboxDialog = false }) {
+                TextButton(onClick = onDismissModal) {
                     Text("Cerrar", color = BrandEmerald, fontWeight = FontWeight.Bold)
                 }
             }
         )
     }
 
-    if (showIncentivesDialog) {
+    if (activeModal is ViaKaabModal.Incentives) {
         AlertDialog(
-            onDismissRequest = { showIncentivesDialog = false },
+            onDismissRequest = onDismissModal,
             properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
             containerColor = Slate900,
             titleContentColor = PureWhite,
@@ -557,21 +555,21 @@ fun AccountTabContent(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showIncentivesDialog = false }) {
+                TextButton(onClick = onDismissModal) {
                     Text("Entendido", color = BrandEmerald, fontWeight = FontWeight.Bold)
                 }
             }
         )
     }
 
-    if (showRoleSwitcherDialog) {
+    if (activeModal is ViaKaabModal.RoleSwitcher) {
         RoleSwitcherDialog(
             currentRole = session.role,
             onSelectRole = { selectedRole ->
-                showRoleSwitcherDialog = false
+                onDismissModal()
                 onSwitchRole(selectedRole)
             },
-            onDismiss = { showRoleSwitcherDialog = false }
+            onDismiss = onDismissModal
         )
     }
 
@@ -592,9 +590,7 @@ fun AccountTabContent(
                 .fillMaxWidth()
                 .padding(bottom = 16.dp)
                 .clickable {
-                    showInboxDialog = false
-                    showIncentivesDialog = false
-                    showRoleSwitcherDialog = false
+                    onDismissModal()
                     onOpenProfile()
                 }
                 .testTag("account_profile_header")
@@ -711,7 +707,7 @@ fun AccountTabContent(
             AccountTileCard(
                 icon = Icons.Default.AccountBalanceWallet,
                 accentColor = BrandEmerald,
-                label = "Billetera",
+                label = if (walletBalanceMxn > 0) "Billetera · $${walletBalanceMxn}" else "Billetera",
                 modifier = Modifier.weight(1f),
                 testTag = "account_wallet_card",
                 onClick = onOpenPaymentMethods
@@ -741,7 +737,7 @@ fun AccountTabContent(
                 testTag = "account_inbox_card",
                 onClick = {
                     onMarkInboxRead()
-                    showInboxDialog = true
+                    onOpenModal(ViaKaabModal.Inbox)
                 }
             )
         }
@@ -799,7 +795,7 @@ fun AccountTabContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 14.dp)
-                .clickable { showIncentivesDialog = true }
+                .clickable { onOpenModal(ViaKaabModal.Incentives) }
         ) {
             Row(
                 modifier = Modifier.padding(18.dp),
@@ -843,7 +839,7 @@ fun AccountTabContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 14.dp)
-                .clickable { showRoleSwitcherDialog = true }
+                .clickable { onOpenModal(ViaKaabModal.RoleSwitcher) }
                 .testTag("account_switch_role_card")
         ) {
             Row(
@@ -927,7 +923,7 @@ fun AccountTabContent(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { showLogoutConfirm = true }
+                .clickable { onOpenModal(ViaKaabModal.LogoutConfirm) }
                 .padding(vertical = 14.dp)
                 .testTag("account_logout_button")
         )
@@ -957,13 +953,13 @@ private fun AccountTileCard(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
-            val compactWidth = maxWidth < 168.dp
-            val iconBoxSize = if (compactWidth) 34.dp else 38.dp
-            val labelFontSize = if (compactWidth) 13.5.sp else 15.sp
+            val compactWidth = maxWidth < 176.dp
+            val iconBoxSize = if (compactWidth) 32.dp else 38.dp
+            val labelFontSize = if (compactWidth) 13.sp else 14.5.sp
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (compactWidth) 10.dp else 12.dp, vertical = 10.dp),
+                    .padding(horizontal = if (compactWidth) 8.dp else 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {

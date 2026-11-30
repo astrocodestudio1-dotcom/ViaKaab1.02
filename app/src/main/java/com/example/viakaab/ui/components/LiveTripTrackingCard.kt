@@ -66,8 +66,8 @@ import com.example.viakaab.ui.theme.Slate900
 fun LiveTripTrackingCard(
     liveTrip: ActiveLiveTrip,
     gpsStatusLabel: String,
-    currentLat: Double,
-    currentLng: Double,
+    currentLat: Double?,
+    currentLng: Double?,
     onShareWhatsApp: () -> Unit,
     onOpenSos: () -> Unit,
     onMinimize: () -> Unit,
@@ -274,9 +274,15 @@ fun LiveTripTrackingCard(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "$gpsStatusLabel (${"%.4f".format(currentLat)}, ${"%.4f".format(currentLng)})",
+                    text = if (currentLat != null && currentLng != null) {
+                        "$gpsStatusLabel (${"%.4f".format(currentLat)}, ${"%.4f".format(currentLng)})"
+                    } else {
+                        gpsStatusLabel
+                    },
                     color = Slate400,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 if (liveTrip.mode == ServiceMode.DELIVERY && liveTrip.deliveryCode.isNotBlank()) {
@@ -348,7 +354,7 @@ fun LiveTripTrackingCard(
             ) {
                 Icon(Icons.Default.ShareLocation, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("WhatsApp", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("WhatsApp", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
             }
 
             Button(
@@ -364,7 +370,7 @@ fun LiveTripTrackingCard(
             ) {
                 Icon(Icons.Default.Emergency, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
             }
         }
 
@@ -385,7 +391,9 @@ fun LiveTripTrackingCard(
                 },
                 color = Slate300,
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

@@ -4,6 +4,7 @@ import com.example.viakaab.BuildConfig
 import com.example.viakaab.model.NavigationStep
 import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.StreetNavigationRoute
+import com.example.viakaab.util.ViaKaabValidation
 import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -11,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -22,12 +24,16 @@ import kotlin.math.sqrt
 data class GeocodeResult(
     val lat: Double,
     val lng: Double,
-    val formattedAddress: String
+    val formattedAddress: String,
+    val locationId: String? = null,
+    val isVerifiedCatalog: Boolean = false
 )
 
 data class CarrilloLandmark(
+    val id: String,
     val label: String,
     val query: String,
+    val zone: String,
     val latLng: LatLng
 )
 
@@ -38,15 +44,18 @@ class GoogleMapsRepository {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    val quickLandmarks = listOf(
-        CarrilloLandmark("Centro", "Centro, Felipe Carrillo Puerto", LatLng(19.5775, -88.0453)),
-        CarrilloLandmark("TecNM", "TecNM Campus Felipe Carrillo Puerto", LatLng(19.5850, -88.0410)),
-        CarrilloLandmark("Hospital", "Hospital General Felipe Carrillo Puerto", LatLng(19.5720, -88.0490)),
-        CarrilloLandmark("Mercado", "Mercado Municipal Felipe Carrillo Puerto", LatLng(19.5760, -88.0430)),
-        CarrilloLandmark("Terminal ADO", "Terminal ADO Felipe Carrillo Puerto", LatLng(19.5790, -88.0440)),
-        CarrilloLandmark("Tulum", "Tulum, Quintana Roo", LatLng(20.2114, -87.4654)),
-        CarrilloLandmark("Chetumal", "Chetumal, Quintana Roo", LatLng(18.5141, -88.3038))
-    )
+    val quickLandmarks: List<CarrilloLandmark> = VerifiedLocationCatalog.quickMapDestinations.map { loc ->
+        CarrilloLandmark(
+            id = loc.id,
+            label = loc.shortLabel,
+            query = loc.name,
+            zone = loc.zone,
+            latLng = loc.latLng
+        )
+    }
+
+    val verifiedOriginCatalog: List<VerifiedLocation>
+        get() = VerifiedLocationCatalog.felipeCarrilloPuertoLocations
 
     private fun configuredApiKey(): String? {
         val key = BuildConfig.MAPS_API_KEY.trim().trim('"').trim()
@@ -57,10 +66,27 @@ class GoogleMapsRepository {
         }
     }
 
-    suspend fun geocodeAddress(query: String): GeocodeResult = withContext(Dispatchers.IO) {
+    suspend fun geocodeAddress(query: String): Result<GeocodeResult> = withContext(Dispatchers.IO) {
         val trimmedQuery = query.trim()
+        if (trimmedQuery.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Ingresa un lugar o dirección válida."))
+        }
+
+        // First check explicit verified catalog match for fast & exact FCP/regional hits
+        VerifiedLocationCatalog.findBestMatch(trimmedQuery)?.let { match ->
+            return@withContext Result.success(
+                GeocodeResult(
+                    lat = match.lat,
+                    lng = match.lng,
+                    formattedAddress = match.name,
+                    locationId = match.id,
+                    isVerifiedCatalog = true
+                )
+            )
+        }
+
         val apiKey = configuredApiKey()
-        if (apiKey != null && trimmedQuery.isNotEmpty()) {
+        if (apiKey != null) {
             try {
                 val lower = trimmedQuery.lowercase()
                 val scopedQuery = if (
@@ -90,23 +116,35 @@ class GoogleMapsRepository {
                             val first = results.getJSONObject(0)
                             val formatted = first.optString("formatted_address", trimmedQuery)
                             val location = first.getJSONObject("geometry").getJSONObject("location")
-                            return@withContext GeocodeResult(
-                                lat = location.getDouble("lat"),
-                                lng = location.getDouble("lng"),
-                                formattedAddress = formatted
-                            )
+                            val lat = location.getDouble("lat")
+                            val lng = location.getDouble("lng")
+                            if (ViaKaabValidation.isValidCoordinate(lat, lng)) {
+                                return@withContext Result.success(
+                                    GeocodeResult(
+                                        lat = lat,
+                                        lng = lng,
+                                        formattedAddress = formatted,
+                                        isVerifiedCatalog = false
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             } catch (_: Exception) {
-                // Fall back to local Felipe Carrillo Puerto landmarks
+                // Handled below by returning explicit failure instead of fake coordinates
             }
         }
-        val fallback = getCoordinatesForLandmark(trimmedQuery.lowercase())
-        GeocodeResult(fallback.latitude, fallback.longitude, trimmedQuery.ifEmpty { query })
+
+        Result.failure(
+            IllegalStateException("No pudimos ubicar \"$trimmedQuery\". Elige un punto verificado o toca el mapa.")
+        )
     }
 
     suspend fun reverseGeocode(lat: Double, lng: Double): String = withContext(Dispatchers.IO) {
+        if (!ViaKaabValidation.isValidCoordinate(lat, lng)) {
+            return@withContext "Coordenadas no disponibles"
+        }
         val apiKey = configuredApiKey()
         if (apiKey != null) {
             try {
@@ -126,35 +164,19 @@ class GoogleMapsRepository {
                     }
                 }
             } catch (_: Exception) {
-                // Fall back gracefully
+                // Fall back to verified FCP proximity or honest coordinate string
             }
         }
-        val nearest = quickLandmarks.minByOrNull { landmark ->
-            calculateDistanceKm(LatLng(lat, lng), landmark.latLng)
-        }
-        if (nearest != null && calculateDistanceKm(LatLng(lat, lng), nearest.latLng) < 1.2) {
-            "Cerca de ${nearest.label} (Felipe Carrillo Puerto)"
+        val nearest = VerifiedLocationCatalog.nearestTo(lat, lng, maxDistanceMeters = 1200.0)
+        if (nearest != null) {
+            "Cerca de ${nearest.shortLabel} (Felipe Carrillo Puerto)"
         } else {
-            "Ubicación seleccionada (${"%.4f".format(lat)}, ${"%.4f".format(lng)})"
+            String.format(Locale.US, "Coordenadas GPS (%.4f, %.4f)", lat, lng)
         }
     }
 
-    fun getCoordinatesForLandmark(query: String): LatLng {
-        return when {
-            "tecnm" in query || "tecnologico" in query || "tecnológico" in query -> LatLng(19.5850, -88.0410)
-            "hospital" in query -> LatLng(19.5720, -88.0490)
-            "mercado" in query -> LatLng(19.5760, -88.0430)
-            "zapata" in query || "emiliano" in query -> LatLng(19.5830, -88.0380)
-            "cbtis" in query || "prepa" in query -> LatLng(19.5810, -88.0480)
-            "ado" in query || "terminal" in query -> LatLng(19.5790, -88.0440)
-            "chetumal" in query -> LatLng(18.5141, -88.3038)
-            "tulum" in query -> LatLng(20.2114, -87.4654)
-            "playa" in query -> LatLng(20.6296, -87.0739)
-            "cancun" in query || "cancún" in query -> LatLng(21.1619, -86.8515)
-            "centro" in query -> LatLng(19.5775, -88.0453)
-            else -> LatLng(19.5820, -88.0420)
-        }
-    }
+    fun getCoordinatesForLandmark(query: String): LatLng? =
+        VerifiedLocationCatalog.findBestMatch(query)?.latLng
 
     fun calculateDistanceKm(from: LatLng, to: LatLng): Double {
         val r = 6371.0
@@ -204,31 +226,22 @@ class GoogleMapsRepository {
         return best
     }
 
-    suspend fun fetchStreetRoute(origin: LatLng, destination: LatLng): StreetNavigationRoute =
+    suspend fun fetchStreetRoute(origin: LatLng, destination: LatLng): Result<StreetNavigationRoute> =
         withContext(Dispatchers.IO) {
-            configuredApiKey()?.let { apiKey ->
-                fetchGoogleDirectionsRoute(origin, destination, apiKey)?.let { return@withContext it }
+            if (!ViaKaabValidation.isValidLatLng(origin) || !ViaKaabValidation.isValidLatLng(destination)) {
+                return@withContext Result.failure(IllegalArgumentException("Coordenadas inválidas para calcular ruta."))
             }
-            fetchOsrmRoute(origin, destination)?.let { return@withContext it }
+            configuredApiKey()?.let { apiKey ->
+                fetchGoogleDirectionsRoute(origin, destination, apiKey)?.let {
+                    return@withContext Result.success(it)
+                }
+            }
+            fetchOsrmRoute(origin, destination)?.let {
+                return@withContext Result.success(it)
+            }
 
-            val distMeters = calculateDistanceMeters(origin, destination).roundToInt().coerceAtLeast(100)
-            val durationSec = ((distMeters / 1000.0) * 165.0).roundToInt().coerceAtLeast(60)
-            StreetNavigationRoute(
-                points = listOf(origin, destination),
-                steps = listOf(
-                    NavigationStep(
-                        instruction = "Continúa hacia tu destino",
-                        streetName = "Felipe Carrillo Puerto",
-                        distanceMeters = distMeters,
-                        durationSeconds = durationSec,
-                        maneuver = "straight",
-                        endLat = destination.latitude,
-                        endLng = destination.longitude
-                    )
-                ),
-                totalDistanceMeters = distMeters,
-                totalDurationSeconds = durationSec,
-                sourceLabel = "GPS directo"
+            Result.failure(
+                IllegalStateException("No fue posible calcular la ruta vial en este momento. Verifica tu conexión e inténtalo de nuevo.")
             )
         }
 

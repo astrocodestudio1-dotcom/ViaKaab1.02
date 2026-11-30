@@ -68,6 +68,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,6 +88,7 @@ import com.example.viakaab.ui.theme.Slate700
 import com.example.viakaab.ui.theme.Slate800
 import com.example.viakaab.ui.theme.Slate900
 import com.example.viakaab.ui.theme.Slate950
+import com.example.viakaab.util.ViaKaabValidation
 import com.example.viakaab.viewmodel.MainAppViewModel
 
 @Composable
@@ -111,6 +113,7 @@ fun PaymentMethodsScreen(
     val clipboard = LocalClipboardManager.current
     val selectedPayment by viewModel.selectedPayment.collectAsStateWithLifecycle()
     val savedCard by viewModel.savedCard.collectAsStateWithLifecycle()
+    val walletBalanceMxn by viewModel.walletBalanceMxn.collectAsStateWithLifecycle()
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
 
     var showCardDialog by rememberSaveable { mutableStateOf(false) }
@@ -291,9 +294,23 @@ fun PaymentMethodsScreen(
                     }
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
-                        Text("Método activo: ${selectedPayment.title}", color = BrandSkyTint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Método activo: ${selectedPayment.title}",
+                            color = BrandSkyTint,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("$0.00 MXN Crédito ViaKaab", color = PureWhite, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${ViaKaabValidation.formatCurrencyMxn(walletBalanceMxn)} Crédito ViaKaab",
+                            color = PureWhite,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -373,9 +390,19 @@ private fun PaymentMethodRowCard(
                 color = PureWhite,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Text(text = badgeText, color = badgeColor, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = badgeText,
+                color = badgeColor,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

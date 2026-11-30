@@ -60,6 +60,9 @@ class SessionRepository(context: Context) {
     private val _passengerRating = MutableStateFlow(readPassengerRating())
     val passengerRating: StateFlow<PassengerRatingState> = _passengerRating.asStateFlow()
 
+    private val _walletBalanceMxn = MutableStateFlow(readWalletBalanceMxn())
+    val walletBalanceMxn: StateFlow<Int> = _walletBalanceMxn.asStateFlow()
+
     private val _inboxMessages = MutableStateFlow(
         listOf(
             InboxMessage(
@@ -167,6 +170,34 @@ class SessionRepository(context: Context) {
         prefs.edit().putString(KEY_PASSENGER_RATING_JSON, json.encodeToString(state)).apply()
     }
 
+    private fun readWalletBalanceMxn(): Int =
+        prefs.getInt(KEY_WALLET_BALANCE_MXN, 0).coerceAtLeast(0)
+
+    fun creditWallet(amountMxn: Int) {
+        if (amountMxn <= 0) return
+        _walletBalanceMxn.update { current ->
+            val updated = (current + amountMxn).coerceAtLeast(0)
+            prefs.edit().putInt(KEY_WALLET_BALANCE_MXN, updated).apply()
+            updated
+        }
+    }
+
+    fun debitWallet(amountMxn: Int): Boolean {
+        if (amountMxn <= 0) return false
+        var success = false
+        _walletBalanceMxn.update { current ->
+            if (current >= amountMxn) {
+                success = true
+                val updated = current - amountMxn
+                prefs.edit().putInt(KEY_WALLET_BALANCE_MXN, updated).apply()
+                updated
+            } else {
+                current
+            }
+        }
+        return success
+    }
+
     fun createLoginSession(email: String, name: String, role: UserRole, token: String) {
         prefs.edit()
             .putBoolean(KEY_IS_LOGGED_IN, true)
@@ -233,6 +264,7 @@ class SessionRepository(context: Context) {
         _selectedPayment.value = PaymentMethodType.CASH
         _trustedContactPhone.value = ""
         _passengerRating.value = PassengerRatingState()
+        _walletBalanceMxn.value = 0
     }
 
     fun addTripRequest(origin: String, destination: String, fareMxn: String, mode: ServiceMode) {
@@ -425,5 +457,6 @@ class SessionRepository(context: Context) {
         private const val KEY_SUPPORT_PHONE = "supportPhone"
         private const val KEY_TRUSTED_CONTACT_PHONE = "trustedContactPhone"
         private const val KEY_PASSENGER_RATING_JSON = "passengerRatingJson"
+        private const val KEY_WALLET_BALANCE_MXN = "walletBalanceMxn"
     }
 }
