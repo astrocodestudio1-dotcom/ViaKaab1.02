@@ -15,6 +15,9 @@ import com.example.viakaab.model.DriverRequestCategory
 import com.example.viakaab.model.DriverRideRequest
 import com.example.viakaab.model.DriverTripStage
 import com.example.viakaab.model.EatsCategory
+import com.example.viakaab.model.GoogleMapLayerMode
+import com.example.viakaab.model.GoogleNearbyPlace
+import com.example.viakaab.model.GooglePlacePrediction
 import com.example.viakaab.model.LiveTripPhase
 import com.example.viakaab.model.LocalCommerce
 import com.example.viakaab.model.LocationState
@@ -23,6 +26,7 @@ import com.example.viakaab.model.OnlineMapUnit
 import com.example.viakaab.model.RouteState
 import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.StreetNavigationRoute
+import com.example.viakaab.model.StreetViewPreviewData
 import com.example.viakaab.model.UserRole
 import com.example.viakaab.state.ViaKaabAppStore
 import com.example.viakaab.util.ValidationResult
@@ -65,10 +69,21 @@ data class PassengerMapUiState(
     val estimatedDistanceKm: Double? = null,
     val suggestedFareMxn: Int? = null,
     val streetRoutePoints: List<LatLng> = emptyList(),
+    val routeOptions: List<StreetNavigationRoute> = emptyList(),
+    val selectedRouteIndex: Int = 0,
     val routeState: RouteState = RouteState.Idle,
     val isCalculatingRoute: Boolean = false,
     val routeErrorMessage: String? = null,
     val originValidationError: String? = null,
+    val pickupPredictions: List<GooglePlacePrediction> = emptyList(),
+    val destinationPredictions: List<GooglePlacePrediction> = emptyList(),
+    val nearbyPlaces: List<GoogleNearbyPlace> = emptyList(),
+    val selectedNearbyCategory: String = "",
+    val isLoadingNearbyPlaces: Boolean = false,
+    val streetViewDialogOpen: Boolean = false,
+    val isLoadingStreetView: Boolean = false,
+    val streetViewPreview: StreetViewPreviewData? = null,
+    val streetViewError: String? = null,
     val activeLiveTrip: ActiveLiveTrip? = null,
     val isLiveTripPanelExpanded: Boolean = false,
     val toastMessage: String? = null
@@ -78,6 +93,9 @@ data class PassengerMapUiState(
 
     val hasValidOrigin: Boolean
         get() = ViaKaabValidation.isValidLatLng(effectivePickupLatLng)
+
+    val selectedRoute: StreetNavigationRoute?
+        get() = routeOptions.getOrNull(selectedRouteIndex)
 }
 
 data class DriverMapUiState(
@@ -304,12 +322,21 @@ class MapViewModel(
     private val _onlineUnits = MutableStateFlow<List<OnlineMapUnit>>(emptyList())
     val onlineUnits: StateFlow<List<OnlineMapUnit>> = _onlineUnits.asStateFlow()
 
+    private val _mapLayerMode = MutableStateFlow(GoogleMapLayerMode.DARK_NOCTURNE)
+    val mapLayerMode: StateFlow<GoogleMapLayerMode> = _mapLayerMode.asStateFlow()
+
+    private val _isTrafficEnabled = MutableStateFlow(true)
+    val isTrafficEnabled: StateFlow<Boolean> = _isTrafficEnabled.asStateFlow()
+
     private var geocodeJob: Job? = null
     private var pickupGeocodeJob: Job? = null
     private var driverRouteJob: Job? = null
     private var passengerRouteJob: Job? = null
+    private var nearbyPlacesJob: Job? = null
+    private var streetViewJob: Job? = null
     private var lastRoleSeen: UserRole? = null
     private var lastPassengerRouteOrigin: LatLng? = null
+    private var lastDistanceMatrixTimeMs: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -378,6 +405,14 @@ class MapViewModel(
         }
     }
 
+    fun cycleMapLayerMode() {
+        _mapLayerMode.update { it.next() }
+    }
+
+    fun toggleTrafficLayer() {
+        _isTrafficEnabled.update { !it }
+    }
+
     fun setServiceMode(mode: ServiceMode) {
         val message = when (mode) {
             ServiceMode.DELIVERY -> "Modo: Entrega y Reparto de Paquetes seleccionado"
@@ -442,52 +477,108 @@ class MapViewModel(
                     else "Buscando dirección de recogida..."
                 ),
                 originValidationError = null,
+                pickupPredictions = if (trimmed.length < 2) emptyList() else it.pickupPredictions,
                 streetRoutePoints = emptyList(),
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
                 routeState = RouteState.Idle,
                 routeErrorMessage = null
             )
         }
-        if (trimmed.length >= 3) {
+        if (trimmed.length >= 2) {
             pickupGeocodeJob = viewModelScope.launch {
-                delay(400)
-                val geocodeRes = mapsRepository.geocodeAddress(trimmed)
-                geocodeRes.onSuccess { result ->
-                    val resolvedPickup = LatLng(result.lat, result.lng)
-                    var destToRoute: LatLng? = null
-                    _passengerState.update { state ->
-                        if (state.isUsingRealTimeLocation) return@update state
-                        val dest = state.destinationLatLng
-                        destToRoute = dest
-                        val distKm = dest?.let { mapsRepository.calculateDistanceKm(resolvedPickup, it) }
-                        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
-                        state.copy(
-                            customPickupLatLng = resolvedPickup,
-                            locationState = LocationState.SelectedReference(
-                                locationId = result.locationId,
-                                latLng = resolvedPickup,
-                                label = result.formattedAddress
-                            ),
-                            originValidationError = null,
-                            estimatedDistanceKm = distKm ?: state.estimatedDistanceKm,
-                            suggestedFareMxn = suggested ?: state.suggestedFareMxn
-                        )
+                delay(320)
+                val predictions = mapsRepository.searchPlacesAutocomplete(
+                    query = trimmed,
+                    biasLatLng = _passengerState.value.userLatLng
+                )
+                _passengerState.update { state ->
+                    if (state.isUsingRealTimeLocation) state
+                    else state.copy(pickupPredictions = predictions)
+                }
+                if (trimmed.length >= 3) {
+                    val geocodeRes = mapsRepository.geocodeAddress(trimmed)
+                    geocodeRes.onSuccess { result ->
+                        val resolvedPickup = LatLng(result.lat, result.lng)
+                        var destToRoute: LatLng? = null
+                        _passengerState.update { state ->
+                            if (state.isUsingRealTimeLocation) return@update state
+                            val dest = state.destinationLatLng
+                            destToRoute = dest
+                            val distKm = dest?.let { mapsRepository.calculateDistanceKm(resolvedPickup, it) }
+                            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+                            state.copy(
+                                customPickupLatLng = resolvedPickup,
+                                locationState = LocationState.SelectedReference(
+                                    locationId = result.locationId,
+                                    latLng = resolvedPickup,
+                                    label = result.formattedAddress
+                                ),
+                                originValidationError = null,
+                                estimatedDistanceKm = distKm ?: state.estimatedDistanceKm,
+                                suggestedFareMxn = suggested ?: state.suggestedFareMxn
+                            )
+                        }
+                        syncStorePassengerState()
+                        destToRoute?.let { refreshPassengerStreetRoute(resolvedPickup, it) }
+                    }.onFailure { err ->
+                        _passengerState.update { state ->
+                            if (state.isUsingRealTimeLocation) state
+                            else state.copy(
+                                customPickupLatLng = null,
+                                originValidationError = if (predictions.isEmpty()) {
+                                    err.message ?: "No se pudo ubicar el punto de recogida."
+                                } else {
+                                    null
+                                },
+                                locationState = LocationState.Unavailable("Selecciona una sugerencia de recogida")
+                            )
+                        }
+                        syncStorePassengerState()
                     }
-                    syncStorePassengerState()
-                    destToRoute?.let { refreshPassengerStreetRoute(resolvedPickup, it) }
-                }.onFailure { err ->
-                    _passengerState.update { state ->
-                        if (state.isUsingRealTimeLocation) state
-                        else state.copy(
-                            customPickupLatLng = null,
-                            originValidationError = err.message ?: "No se pudo ubicar el punto de recogida.",
-                            locationState = LocationState.Unavailable("Origen no verificado")
-                        )
-                    }
-                    syncStorePassengerState()
                 }
             }
         } else {
             syncStorePassengerState()
+        }
+    }
+
+    fun selectPickupPrediction(prediction: GooglePlacePrediction) {
+        pickupGeocodeJob?.cancel()
+        pickupGeocodeJob = viewModelScope.launch {
+            mapsRepository.fetchPlaceDetails(prediction.placeId).onSuccess { result ->
+                val resolved = LatLng(result.lat, result.lng)
+                var destToRoute: LatLng? = null
+                _passengerState.update { state ->
+                    val dest = state.destinationLatLng
+                    destToRoute = dest
+                    val distKm = dest?.let { mapsRepository.calculateDistanceKm(resolved, it) }
+                    val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+                    state.copy(
+                        isUsingRealTimeLocation = false,
+                        customPickupLatLng = resolved,
+                        pickupText = result.formattedAddress,
+                        pickupPredictions = emptyList(),
+                        locationState = LocationState.SelectedReference(
+                            locationId = result.locationId,
+                            latLng = resolved,
+                            label = result.formattedAddress
+                        ),
+                        originValidationError = null,
+                        estimatedDistanceKm = distKm ?: state.estimatedDistanceKm,
+                        suggestedFareMxn = suggested ?: state.suggestedFareMxn
+                    )
+                }
+                syncStorePassengerState()
+                destToRoute?.let { refreshPassengerStreetRoute(resolved, it) }
+            }.onFailure { err ->
+                _passengerState.update {
+                    it.copy(
+                        pickupPredictions = emptyList(),
+                        originValidationError = err.message ?: "No se pudo obtener la ubicación seleccionada."
+                    )
+                }
+            }
         }
     }
 
@@ -565,49 +656,66 @@ class MapViewModel(
         _passengerState.update {
             it.copy(
                 destinationText = value,
+                destinationPredictions = if (value.trim().length < 2) emptyList() else it.destinationPredictions,
                 streetRoutePoints = emptyList(),
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
                 routeErrorMessage = null
             )
         }
         geocodeJob?.cancel()
         val trimmed = value.trim()
-        if (trimmed.length >= 3) {
+        if (trimmed.length >= 2) {
             geocodeJob = viewModelScope.launch {
-                delay(350)
-                val geocodeRes = mapsRepository.geocodeAddress(trimmed)
-                geocodeRes.onSuccess { result ->
-                    val destLatLng = LatLng(result.lat, result.lng)
-                    val origin = _passengerState.value.effectivePickupLatLng
-                    val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
-                    val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
-                    _passengerState.update {
-                        it.copy(
-                            destinationLatLng = destLatLng,
-                            destinationMarkerTitle = "Destino: ${result.formattedAddress}",
-                            estimatedDistanceKm = distKm,
-                            suggestedFareMxn = suggested,
-                            fareOfferText = if (it.fareOfferText.isBlank() && suggested != null) suggested.toString() else it.fareOfferText,
-                            routeErrorMessage = null
-                        )
+                delay(300)
+                val predictions = mapsRepository.searchPlacesAutocomplete(
+                    query = trimmed,
+                    biasLatLng = _passengerState.value.effectivePickupLatLng
+                )
+                _passengerState.update { it.copy(destinationPredictions = predictions) }
+
+                if (trimmed.length >= 3) {
+                    val geocodeRes = mapsRepository.geocodeAddress(trimmed)
+                    geocodeRes.onSuccess { result ->
+                        val destLatLng = LatLng(result.lat, result.lng)
+                        val origin = _passengerState.value.effectivePickupLatLng
+                        val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
+                        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+                        _passengerState.update {
+                            it.copy(
+                                destinationLatLng = destLatLng,
+                                destinationMarkerTitle = "Destino: ${result.formattedAddress}",
+                                estimatedDistanceKm = distKm,
+                                suggestedFareMxn = suggested,
+                                fareOfferText = if (it.fareOfferText.isBlank() && suggested != null) suggested.toString() else it.fareOfferText,
+                                routeErrorMessage = null
+                            )
+                        }
+                        syncStorePassengerState()
+                        if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
+                            refreshPassengerStreetRoute(origin, destLatLng)
+                        }
+                    }.onFailure { err ->
+                        _passengerState.update {
+                            it.copy(
+                                destinationLatLng = null,
+                                destinationMarkerTitle = "",
+                                estimatedDistanceKm = null,
+                                suggestedFareMxn = null,
+                                streetRoutePoints = emptyList(),
+                                routeOptions = emptyList(),
+                                selectedRouteIndex = 0,
+                                routeState = RouteState.Error(err.message ?: "Destino no encontrado."),
+                                isCalculatingRoute = false,
+                                routeErrorMessage = if (predictions.isEmpty()) {
+                                    err.message ?: "No se encontró el destino. Elige un punto verificado o toca el mapa."
+                                } else {
+                                    null
+                                }
+                            )
+                        }
+                        syncStorePassengerState()
                     }
-                    syncStorePassengerState()
-                    if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
-                        refreshPassengerStreetRoute(origin, destLatLng)
-                    }
-                }.onFailure { err ->
-                    _passengerState.update {
-                        it.copy(
-                            destinationLatLng = null,
-                            destinationMarkerTitle = "",
-                            estimatedDistanceKm = null,
-                            suggestedFareMxn = null,
-                            streetRoutePoints = emptyList(),
-                            routeState = RouteState.Error(err.message ?: "Destino no encontrado."),
-                            isCalculatingRoute = false,
-                            routeErrorMessage = err.message ?: "No se encontró el destino. Elige un punto verificado o toca el mapa."
-                        )
-                    }
-                    syncStorePassengerState()
                 }
             }
         } else if (trimmed.isEmpty()) {
@@ -615,15 +723,232 @@ class MapViewModel(
                 it.copy(
                     destinationLatLng = null,
                     destinationMarkerTitle = "",
+                    destinationPredictions = emptyList(),
                     estimatedDistanceKm = null,
                     suggestedFareMxn = null,
                     streetRoutePoints = emptyList(),
+                    routeOptions = emptyList(),
+                    selectedRouteIndex = 0,
                     routeState = RouteState.Idle,
                     isCalculatingRoute = false,
                     routeErrorMessage = null
                 )
             }
             syncStorePassengerState()
+        }
+    }
+
+    fun selectDestinationPrediction(prediction: GooglePlacePrediction) {
+        geocodeJob?.cancel()
+        geocodeJob = viewModelScope.launch {
+            mapsRepository.fetchPlaceDetails(prediction.placeId).onSuccess { result ->
+                val destLatLng = LatLng(result.lat, result.lng)
+                val origin = _passengerState.value.effectivePickupLatLng
+                val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
+                val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+                _passengerState.update {
+                    it.copy(
+                        destinationText = result.formattedAddress,
+                        destinationLatLng = destLatLng,
+                        destinationMarkerTitle = "Destino: ${result.formattedAddress}",
+                        destinationPredictions = emptyList(),
+                        estimatedDistanceKm = distKm,
+                        suggestedFareMxn = suggested,
+                        fareOfferText = suggested?.toString() ?: it.fareOfferText,
+                        streetRoutePoints = emptyList(),
+                        routeOptions = emptyList(),
+                        selectedRouteIndex = 0,
+                        routeErrorMessage = null
+                    )
+                }
+                syncStorePassengerState()
+                if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
+                    refreshPassengerStreetRoute(origin, destLatLng)
+                }
+            }.onFailure { err ->
+                _passengerState.update {
+                    it.copy(
+                        destinationPredictions = emptyList(),
+                        routeErrorMessage = err.message ?: "No se pudo consultar Google Places."
+                    )
+                }
+            }
+        }
+    }
+
+    fun searchNearbyGooglePlaces(placeType: String, categoryLabel: String) {
+        if (_passengerState.value.selectedNearbyCategory == categoryLabel &&
+            _passengerState.value.nearbyPlaces.isNotEmpty()
+        ) {
+            clearNearbyGooglePlaces()
+            return
+        }
+        val center = _passengerState.value.effectivePickupLatLng ?: VerifiedLocationCatalog.mapCenterFcp.latLng
+        nearbyPlacesJob?.cancel()
+        _passengerState.update {
+            it.copy(
+                selectedNearbyCategory = categoryLabel,
+                isLoadingNearbyPlaces = true,
+                nearbyPlaces = emptyList()
+            )
+        }
+        nearbyPlacesJob = viewModelScope.launch {
+            mapsRepository.searchNearbyPlaces(center, placeType, categoryLabel)
+                .onSuccess { places ->
+                    _passengerState.update {
+                        it.copy(
+                            nearbyPlaces = places,
+                            isLoadingNearbyPlaces = false,
+                            toastMessage = if (places.isEmpty()) {
+                                "Sin resultados cercanos de $categoryLabel"
+                            } else {
+                                "${places.size} lugares de $categoryLabel encontrados en Google Maps"
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _passengerState.update {
+                        it.copy(
+                            isLoadingNearbyPlaces = false,
+                            nearbyPlaces = emptyList(),
+                            toastMessage = err.message ?: "No se pudieron consultar lugares cercanos."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearNearbyGooglePlaces() {
+        nearbyPlacesJob?.cancel()
+        _passengerState.update {
+            it.copy(
+                selectedNearbyCategory = "",
+                nearbyPlaces = emptyList(),
+                isLoadingNearbyPlaces = false
+            )
+        }
+    }
+
+    fun selectNearbyGooglePlace(place: GoogleNearbyPlace) {
+        geocodeJob?.cancel()
+        val origin = _passengerState.value.effectivePickupLatLng
+        val destLatLng = place.latLng
+        val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
+        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+        _passengerState.update {
+            it.copy(
+                destinationText = place.name,
+                destinationLatLng = destLatLng,
+                destinationMarkerTitle = "Destino: ${place.name}",
+                destinationPredictions = emptyList(),
+                estimatedDistanceKm = distKm,
+                suggestedFareMxn = suggested,
+                fareOfferText = suggested?.toString() ?: it.fareOfferText,
+                streetRoutePoints = emptyList(),
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
+                routeErrorMessage = null
+            )
+        }
+        syncStorePassengerState()
+        if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
+            refreshPassengerStreetRoute(origin, destLatLng)
+        }
+    }
+
+    fun onNativeGooglePoiTapped(latLng: LatLng, poiName: String) {
+        if (!ViaKaabValidation.isValidLatLng(latLng) || poiName.isBlank()) return
+        geocodeJob?.cancel()
+        val origin = _passengerState.value.effectivePickupLatLng
+        val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, latLng) }
+        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+        _passengerState.update {
+            it.copy(
+                destinationText = poiName,
+                destinationLatLng = latLng,
+                destinationMarkerTitle = "Destino: $poiName",
+                destinationPredictions = emptyList(),
+                estimatedDistanceKm = distKm,
+                suggestedFareMxn = suggested,
+                fareOfferText = suggested?.toString() ?: it.fareOfferText,
+                streetRoutePoints = emptyList(),
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
+                routeErrorMessage = null,
+                toastMessage = "Lugar de Google Maps seleccionado: $poiName"
+            )
+        }
+        syncStorePassengerState()
+        if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
+            refreshPassengerStreetRoute(origin, latLng)
+        }
+    }
+
+    fun selectAlternativePassengerRoute(index: Int) {
+        val state = _passengerState.value
+        val selected = state.routeOptions.getOrNull(index) ?: return
+        val origin = state.effectivePickupLatLng ?: return
+        val dest = state.destinationLatLng ?: return
+        val anchored = anchorRouteEndpoints(selected.points, origin, dest)
+        val exactDistKm = (selected.totalDistanceMeters / 1000.0).coerceAtLeast(0.1)
+        val updatedSuggested = mapsRepository.suggestFareMxn(exactDistKm, state.selectedMode)
+        _passengerState.update {
+            it.copy(
+                selectedRouteIndex = index,
+                streetRoutePoints = anchored,
+                estimatedDistanceKm = exactDistKm,
+                suggestedFareMxn = updatedSuggested,
+                routeState = RouteState.Ready(selected.copy(points = anchored))
+            )
+        }
+        syncStorePassengerState()
+    }
+
+    fun openStreetViewPreview(latLng: LatLng?, label: String) {
+        val target = latLng?.takeIf { ViaKaabValidation.isValidLatLng(it) }
+            ?: VerifiedLocationCatalog.mapCenterFcp.latLng
+        streetViewJob?.cancel()
+        _passengerState.update {
+            it.copy(
+                streetViewDialogOpen = true,
+                isLoadingStreetView = true,
+                streetViewPreview = null,
+                streetViewError = null
+            )
+        }
+        streetViewJob = viewModelScope.launch {
+            mapsRepository.checkStreetViewAvailability(target, label)
+                .onSuccess { preview ->
+                    _passengerState.update {
+                        it.copy(
+                            isLoadingStreetView = false,
+                            streetViewPreview = preview,
+                            streetViewError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _passengerState.update {
+                        it.copy(
+                            isLoadingStreetView = false,
+                            streetViewPreview = null,
+                            streetViewError = err.message ?: "Street View no disponible en esta ubicación."
+                        )
+                    }
+                }
+        }
+    }
+
+    fun dismissStreetViewPreview() {
+        streetViewJob?.cancel()
+        _passengerState.update {
+            it.copy(
+                streetViewDialogOpen = false,
+                isLoadingStreetView = false,
+                streetViewPreview = null,
+                streetViewError = null
+            )
         }
     }
 
@@ -637,10 +962,13 @@ class MapViewModel(
                 destinationText = landmark.query,
                 destinationLatLng = landmark.latLng,
                 destinationMarkerTitle = "Destino: ${landmark.label}",
+                destinationPredictions = emptyList(),
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
                 fareOfferText = suggested?.toString() ?: it.fareOfferText,
                 streetRoutePoints = emptyList(),
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
                 routeErrorMessage = null
             )
         }
@@ -911,6 +1239,12 @@ class MapViewModel(
             fetchDriverStreetRoute(origin = newLatLng, destination = recalcTarget!!, isRecalculation = true)
         }
 
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastDistanceMatrixTimeMs > 25_000L && _driverState.value.tripStage == DriverTripStage.OFFER_AVAILABLE) {
+            lastDistanceMatrixTimeMs = nowMs
+            refreshQueueWithGoogleDistanceMatrix(newLatLng)
+        }
+
         _passengerState.update { pState ->
             val trip = pState.activeLiveTrip
             if (trip != null && (trip.phase == LiveTripPhase.DRIVER_ARRIVING || trip.phase == LiveTripPhase.IN_PROGRESS)) {
@@ -933,6 +1267,33 @@ class MapViewModel(
             }
         }
         refreshOnlineUnits()
+    }
+
+    private fun refreshQueueWithGoogleDistanceMatrix(driverPos: LatLng) {
+        val currentQueue = _driverState.value.requestQueue
+        if (currentQueue.isEmpty()) return
+        viewModelScope.launch {
+            val pickupTargets = currentQueue.map { LatLng(it.startLat, it.startLng) }
+            val matrix = mapsRepository.fetchDrivingEtaMatrix(driverPos, pickupTargets)
+            if (matrix.isNotEmpty()) {
+                _driverState.update { dState ->
+                    val updated = dState.requestQueue.mapIndexed { idx, req ->
+                        val entry = matrix[idx] ?: return@mapIndexed req
+                        val pickupKm = entry.first / 1000.0
+                        val pickupMin = (entry.second / 60.0).roundToInt().coerceAtLeast(1)
+                        val tripKm = mapsRepository.calculateDistanceKm(
+                            LatLng(req.startLat, req.startLng),
+                            LatLng(req.endLat, req.endLng)
+                        )
+                        req.copy(
+                            distanceKm = "${ViaKaabValidation.formatDistanceKm(pickupKm)} (~$pickupMin min) · ${ViaKaabValidation.formatDistanceKm(tripKm)}"
+                        )
+                    }
+                    dState.copy(requestQueue = updated)
+                }
+                syncStoreDriverState()
+            }
+        }
     }
 
     private fun computeGeoBearing(from: LatLng, to: LatLng): Float {
@@ -1822,18 +2183,21 @@ class MapViewModel(
         }
         syncStorePassengerState()
         passengerRouteJob = viewModelScope.launch {
-            val routeRes = mapsRepository.fetchStreetRoute(origin, destination)
-            routeRes.onSuccess { route ->
-                val anchored = anchorRouteEndpoints(route.points, origin, destination)
-                val exactDistKm = (route.totalDistanceMeters / 1000.0).coerceAtLeast(0.1)
+            val routesRes = mapsRepository.fetchStreetRouteOptions(origin, destination)
+            routesRes.onSuccess { options ->
+                val primary = options.first()
+                val anchored = anchorRouteEndpoints(primary.points, origin, destination)
+                val exactDistKm = (primary.totalDistanceMeters / 1000.0).coerceAtLeast(0.1)
                 _passengerState.update { state ->
                     val updatedSuggested = mapsRepository.suggestFareMxn(exactDistKm, state.selectedMode)
                     state.copy(
                         streetRoutePoints = anchored,
+                        routeOptions = options,
+                        selectedRouteIndex = 0,
                         estimatedDistanceKm = exactDistKm,
                         suggestedFareMxn = updatedSuggested,
                         fareOfferText = state.fareOfferText.ifBlank { updatedSuggested.toString() },
-                        routeState = RouteState.Ready(route.copy(points = anchored)),
+                        routeState = RouteState.Ready(primary.copy(points = anchored)),
                         isCalculatingRoute = false,
                         routeErrorMessage = null
                     )
@@ -1844,6 +2208,8 @@ class MapViewModel(
                 _passengerState.update {
                     it.copy(
                         streetRoutePoints = emptyList(),
+                        routeOptions = emptyList(),
+                        selectedRouteIndex = 0,
                         routeState = RouteState.Error(msg),
                         isCalculatingRoute = false,
                         routeErrorMessage = msg

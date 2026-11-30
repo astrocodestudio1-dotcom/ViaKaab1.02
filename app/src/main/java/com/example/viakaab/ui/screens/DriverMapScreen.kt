@@ -128,9 +128,13 @@ import com.example.viakaab.model.LocationState
 import com.example.viakaab.model.MapSheetState
 import com.example.viakaab.model.UserRole
 import com.example.viakaab.model.ViaKaabModal
+import com.example.viakaab.ui.components.GoogleMapControlsStrip
+import com.example.viakaab.ui.components.GoogleStreetViewPreviewDialog
 import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.ui.components.SafetyAndSosDialog
 import com.example.viakaab.ui.components.ViaKaabInteractiveMap
+import com.example.viakaab.ui.components.openGoogleMapsNavigation
+import com.example.viakaab.ui.components.openGoogleStreetView
 import com.example.viakaab.util.ValidationResult
 import com.example.viakaab.util.ViaKaabValidation
 import com.example.viakaab.ui.theme.BrandBlue
@@ -168,6 +172,9 @@ fun DriverMapScreen(
     val globalState by mapViewModel.appStore.state.collectAsStateWithLifecycle()
     val walletBalanceMxn by mapViewModel.walletBalanceMxn.collectAsStateWithLifecycle()
     val driverState by mapViewModel.driverState.collectAsStateWithLifecycle()
+    val passengerUiState by mapViewModel.passengerState.collectAsStateWithLifecycle()
+    val mapLayerMode by mapViewModel.mapLayerMode.collectAsStateWithLifecycle()
+    val isTrafficEnabled by mapViewModel.isTrafficEnabled.collectAsStateWithLifecycle()
     val onlineUnits by mapViewModel.onlineUnits.collectAsStateWithLifecycle()
     val supportPhone by mapViewModel.supportPhone.collectAsStateWithLifecycle()
     val trustedContactPhone by mapViewModel.trustedContactPhone.collectAsStateWithLifecycle()
@@ -753,6 +760,16 @@ fun DriverMapScreen(
         )
     }
 
+    if (passengerUiState.streetViewDialogOpen) {
+        GoogleStreetViewPreviewDialog(
+            isLoading = passengerUiState.isLoadingStreetView,
+            previewData = passengerUiState.streetViewPreview,
+            errorMessage = passengerUiState.streetViewError,
+            onOpenFullStreetView = { lat, lng -> openGoogleStreetView(context, lat, lng) },
+            onDismiss = mapViewModel::dismissStreetViewPreview
+        )
+    }
+
     val activeRoutePolyline = when (driverState.tripStage) {
         DriverTripStage.OFFER_AVAILABLE -> driverState.previewRoutePoints
         DriverTripStage.HEADING_TO_PICKUP,
@@ -807,6 +824,8 @@ fun DriverMapScreen(
             bottomOverlayReserveDp = if (isFloatingMinimized) 156.dp else 356.dp,
             badgeTopPaddingDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 208.dp else 138.dp,
             showTopStatusPill = false,
+            mapLayerMode = mapLayerMode,
+            isTrafficEnabled = isTrafficEnabled,
             recenterTrigger = recenterTrigger,
             onGoogleMapReady = { googleMapRef = it },
             modifier = Modifier.fillMaxSize()
@@ -978,6 +997,16 @@ fun DriverMapScreen(
             }
 
             if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) {
+                val stageTargetLatLng = if (driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS) {
+                    LatLng(req.endLat, req.endLng)
+                } else {
+                    LatLng(req.startLat, req.startLng)
+                }
+                val stageTargetLabel = if (driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS) {
+                    req.destination
+                } else {
+                    req.origin
+                }
                 DriverTurnByTurnBanner(
                     tripStage = driverState.tripStage,
                     isDelivery = req.isDeliveryOrCommerce,
@@ -988,7 +1017,15 @@ fun DriverMapScreen(
                     remainingEtaMinutes = driverState.remainingRouteEtaMinutes.coerceAtLeast(1),
                     routeSourceLabel = driverState.routeSourceLabel,
                     isRecalculating = driverState.isRecalculatingRoute,
-                    onRecalculate = mapViewModel::forceRecalculateDriverRoute
+                    onRecalculate = mapViewModel::forceRecalculateDriverRoute,
+                    onOpenExternalMaps = {
+                        openGoogleMapsNavigation(
+                            context = context,
+                            destLat = stageTargetLatLng.latitude,
+                            destLng = stageTargetLatLng.longitude,
+                            label = stageTargetLabel
+                        )
+                    }
                 )
             }
         }
@@ -1027,6 +1064,17 @@ fun DriverMapScreen(
             }
         }
 
+        val streetViewTargetLatLng = if (driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS) {
+            LatLng(req.endLat, req.endLng)
+        } else {
+            LatLng(req.startLat, req.startLng)
+        }
+        val streetViewTargetLabel = if (driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS) {
+            req.destination
+        } else {
+            req.origin
+        }
+
         AnimatedContent(
             targetState = isFloatingMinimized,
             label = "driver_floating_window_state",
@@ -1042,18 +1090,19 @@ fun DriverMapScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // MyLocation button neatly above right-aligned bubble (never obscured)
+                    // Google Maps controls neatly above right-aligned bubble (never obscured)
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        IconButton(
-                            onClick = centerOnDriverAction,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Slate900.copy(alpha = 0.92f))
-                        ) {
-                            Icon(Icons.Default.MyLocation, contentDescription = "Centrar mapa", tint = PureWhite)
-                        }
+                        GoogleMapControlsStrip(
+                            mapLayerMode = mapLayerMode,
+                            isTrafficEnabled = isTrafficEnabled,
+                            onCycleMapLayer = mapViewModel::cycleMapLayerMode,
+                            onToggleTraffic = mapViewModel::toggleTrafficLayer,
+                            onOpenStreetView = {
+                                mapViewModel.openStreetViewPreview(streetViewTargetLatLng, streetViewTargetLabel)
+                            },
+                            onCenterLocation = centerOnDriverAction,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
                     }
 
                     Row(
@@ -1185,7 +1234,7 @@ fun DriverMapScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1205,15 +1254,16 @@ fun DriverMapScreen(
                             Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
 
-                        IconButton(
-                            onClick = centerOnDriverAction,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Slate900.copy(alpha = 0.90f))
-                        ) {
-                            Icon(Icons.Default.MyLocation, contentDescription = "Centrar mapa", tint = PureWhite)
-                        }
+                        GoogleMapControlsStrip(
+                            mapLayerMode = mapLayerMode,
+                            isTrafficEnabled = isTrafficEnabled,
+                            onCycleMapLayer = mapViewModel::cycleMapLayerMode,
+                            onToggleTraffic = mapViewModel::toggleTrafficLayer,
+                            onOpenStreetView = {
+                                mapViewModel.openStreetViewPreview(streetViewTargetLatLng, streetViewTargetLabel)
+                            },
+                            onCenterLocation = centerOnDriverAction
+                        )
                     }
 
                     // Elevated floating window card over the map (height-bounded so SOS never hits top bar)
@@ -1923,7 +1973,8 @@ private fun DriverTurnByTurnBanner(
     remainingEtaMinutes: Int,
     routeSourceLabel: String,
     isRecalculating: Boolean,
-    onRecalculate: () -> Unit
+    onRecalculate: () -> Unit,
+    onOpenExternalMaps: () -> Unit
 ) {
     val accent = if (tripStage == DriverTripStage.TRIP_IN_PROGRESS) BrandEmerald else BrandBlue
     val stageTag = when {
@@ -1996,6 +2047,19 @@ private fun DriverTurnByTurnBanner(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onOpenExternalMaps,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("driver_open_google_maps_nav_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Navigation,
+                    contentDescription = "Abrir navegación en Google Maps",
+                    tint = BrandEmerald,
+                    modifier = Modifier.size(21.dp)
                 )
             }
             IconButton(

@@ -73,7 +73,57 @@ data class StreetNavigationRoute(
     val steps: List<NavigationStep>,
     val totalDistanceMeters: Int,
     val totalDurationSeconds: Int,
-    val sourceLabel: String = "Google Maps"
+    val sourceLabel: String = "Google Maps",
+    val summary: String = "",
+    val durationInTrafficSeconds: Int? = null,
+    val copyrights: String = ""
+) {
+    val effectiveDurationSeconds: Int
+        get() = durationInTrafficSeconds ?: totalDurationSeconds
+}
+
+enum class GoogleMapLayerMode(val label: String) {
+    DARK_NOCTURNE("Oscuro"),
+    STANDARD("Estándar"),
+    SATELLITE("Satélite"),
+    HYBRID("Híbrido"),
+    TERRAIN("Relieve");
+
+    fun next(): GoogleMapLayerMode {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+}
+
+data class GooglePlacePrediction(
+    val placeId: String,
+    val primaryText: String,
+    val secondaryText: String,
+    val isVerifiedCatalog: Boolean = false,
+    val catalogLocationId: String? = null
+)
+
+data class GoogleNearbyPlace(
+    val placeId: String,
+    val name: String,
+    val vicinity: String,
+    val lat: Double,
+    val lng: Double,
+    val rating: Double? = null,
+    val isOpenNow: Boolean? = null,
+    val categoryLabel: String = ""
+) {
+    val latLng: LatLng
+        get() = LatLng(lat, lng)
+}
+
+data class StreetViewPreviewData(
+    val lat: Double,
+    val lng: Double,
+    val locationLabel: String,
+    val imageUrl: String,
+    val isAvailable: Boolean,
+    val copyright: String? = null
 )
 
 data class ActiveLiveTrip(

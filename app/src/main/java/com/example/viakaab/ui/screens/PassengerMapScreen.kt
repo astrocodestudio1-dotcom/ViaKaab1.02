@@ -49,21 +49,30 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.ShareLocation
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Streetview
 import androidx.compose.material.icons.filled.TwoWheeler
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -108,9 +117,12 @@ import com.example.viakaab.model.LocationState
 import com.example.viakaab.model.MapSheetState
 import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.ViaKaabModal
+import com.example.viakaab.ui.components.GoogleMapControlsStrip
+import com.example.viakaab.ui.components.GoogleStreetViewPreviewDialog
 import com.example.viakaab.ui.components.LiveTripTrackingCard
 import com.example.viakaab.ui.components.SafetyAndSosDialog
 import com.example.viakaab.ui.components.ViaKaabInteractiveMap
+import com.example.viakaab.ui.components.openGoogleStreetView
 import com.example.viakaab.ui.components.shareRouteViaWhatsApp
 import com.example.viakaab.ui.theme.BrandAmber
 import com.example.viakaab.ui.theme.BrandBlue
@@ -153,6 +165,8 @@ fun PassengerMapScreen(
     val uiState by mapViewModel.passengerState.collectAsStateWithLifecycle()
     val globalState by mapViewModel.appStore.state.collectAsStateWithLifecycle()
     val onlineUnits by mapViewModel.onlineUnits.collectAsStateWithLifecycle()
+    val mapLayerMode by mapViewModel.mapLayerMode.collectAsStateWithLifecycle()
+    val isTrafficEnabled by mapViewModel.isTrafficEnabled.collectAsStateWithLifecycle()
     val supportPhone by mapViewModel.supportPhone.collectAsStateWithLifecycle()
     val trustedContactPhone by mapViewModel.trustedContactPhone.collectAsStateWithLifecycle()
     var googleMapRef by remember { mutableStateOf<GoogleMap?>(null) }
@@ -290,6 +304,16 @@ fun PassengerMapScreen(
         )
     }
 
+    if (uiState.streetViewDialogOpen) {
+        GoogleStreetViewPreviewDialog(
+            isLoading = uiState.isLoadingStreetView,
+            previewData = uiState.streetViewPreview,
+            errorMessage = uiState.streetViewError,
+            onOpenFullStreetView = { lat, lng -> openGoogleStreetView(context, lat, lng) },
+            onDismiss = mapViewModel::dismissStreetViewPreview
+        )
+    }
+
     if (showConfirmDialog) {
         val title = when (uiState.selectedMode) {
             ServiceMode.DELIVERY -> "Confirmar Envío de Paquete"
@@ -413,6 +437,15 @@ fun PassengerMapScreen(
     ) {
         val maxFloatingWindowHeight = (maxHeight - 196.dp).coerceIn(250.dp, 468.dp)
 
+        val altRoutePointsList = remember(uiState.routeOptions, uiState.selectedRouteIndex) {
+            uiState.routeOptions.mapIndexedNotNull { idx, route ->
+                if (idx == uiState.selectedRouteIndex) null else route.points
+            }
+        }
+        val altRouteIndices = remember(uiState.routeOptions, uiState.selectedRouteIndex) {
+            uiState.routeOptions.indices.filter { it != uiState.selectedRouteIndex }
+        }
+
         ViaKaabInteractiveMap(
             pickupLatLng = liveTrip?.let { LatLng(it.pickupLat, it.pickupLng) } ?: uiState.effectivePickupLatLng,
             pickupTitle = when {
@@ -445,6 +478,17 @@ fun PassengerMapScreen(
             },
             showTopStatusPill = false,
             recenterTrigger = recenterTrigger,
+            mapLayerMode = mapLayerMode,
+            isTrafficEnabled = isTrafficEnabled,
+            alternativeRoutes = altRoutePointsList,
+            onSelectAlternativeRoute = { filteredIdx ->
+                altRouteIndices.getOrNull(filteredIdx)?.let { realIdx ->
+                    mapViewModel.selectAlternativePassengerRoute(realIdx)
+                }
+            },
+            nearbyPlaces = uiState.nearbyPlaces,
+            onNearbyPlaceSelected = mapViewModel::selectNearbyGooglePlace,
+            onNativePoiTap = mapViewModel::onNativeGooglePoiTapped,
             onMapTap = mapViewModel::onMapTapped,
             onGoogleMapReady = { googleMapRef = it },
             modifier = Modifier.fillMaxSize()
@@ -573,22 +617,24 @@ fun PassengerMapScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val streetViewTargetLatLng = liveTrip?.let { LatLng(it.destLat, it.destLng) }
+                        ?: uiState.destinationLatLng
+                        ?: uiState.effectivePickupLatLng
+                    val streetViewTargetLabel = liveTrip?.destination
+                        ?: uiState.destinationText.ifBlank { uiState.pickupText.ifBlank { "Felipe Carrillo Puerto" } }
+
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        IconButton(
-                            onClick = centerPassengerLocationAction,
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Slate900.copy(alpha = 0.92f))
-                                .testTag("passenger_my_location_fab")
-                        ) {
-                            Icon(
-                                Icons.Default.MyLocation,
-                                contentDescription = "Usar mi ubicación en tiempo real",
-                                tint = BrandEmerald
-                            )
-                        }
+                        GoogleMapControlsStrip(
+                            mapLayerMode = mapLayerMode,
+                            isTrafficEnabled = isTrafficEnabled,
+                            onCycleMapLayer = mapViewModel::cycleMapLayerMode,
+                            onToggleTraffic = mapViewModel::toggleTrafficLayer,
+                            onOpenStreetView = {
+                                mapViewModel.openStreetViewPreview(streetViewTargetLatLng, streetViewTargetLabel)
+                            },
+                            onCenterLocation = centerPassengerLocationAction,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
                     }
 
                     Row(
@@ -697,6 +743,12 @@ fun PassengerMapScreen(
                 }
             } else {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val streetViewTargetLatLng = liveTrip?.let { LatLng(it.destLat, it.destLng) }
+                        ?: uiState.destinationLatLng
+                        ?: uiState.effectivePickupLatLng
+                    val streetViewTargetLabel = liveTrip?.destination
+                        ?: uiState.destinationText.ifBlank { uiState.pickupText.ifBlank { "Felipe Carrillo Puerto" } }
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -727,24 +779,21 @@ fun PassengerMapScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                         } else {
                             Spacer(modifier = Modifier.width(1.dp))
                         }
 
-                        IconButton(
-                            onClick = centerPassengerLocationAction,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Slate900.copy(alpha = 0.92f))
-                                .testTag("passenger_my_location_fab")
-                        ) {
-                            Icon(
-                                Icons.Default.MyLocation,
-                                contentDescription = "Usar mi ubicación en tiempo real",
-                                tint = BrandEmerald
-                            )
-                        }
+                        GoogleMapControlsStrip(
+                            mapLayerMode = mapLayerMode,
+                            isTrafficEnabled = isTrafficEnabled,
+                            onCycleMapLayer = mapViewModel::cycleMapLayerMode,
+                            onToggleTraffic = mapViewModel::toggleTrafficLayer,
+                            onOpenStreetView = {
+                                mapViewModel.openStreetViewPreview(streetViewTargetLatLng, streetViewTargetLabel)
+                            },
+                            onCenterLocation = centerPassengerLocationAction
+                        )
                     }
 
                     // Elevated Floating Window Card over the map (height-bounded + swipe down to minimize)
@@ -938,7 +987,7 @@ fun PassengerMapScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 8.dp),
+                            .padding(bottom = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         mapViewModel.quickLandmarks.forEach { landmark ->
@@ -961,6 +1010,120 @@ fun PassengerMapScreen(
                                     selectedLabelColor = PureWhite
                                 )
                             )
+                        }
+                    }
+
+                    // Google Places Nearby Search categories
+                    val nearbyCategories = remember {
+                        listOf(
+                            Triple("pharmacy", "Farmacias", Icons.Default.LocalPharmacy),
+                            Triple("restaurant", "Comida", Icons.Default.Restaurant),
+                            Triple("supermarket", "Súper", Icons.Default.ShoppingCart),
+                            Triple("atm", "Bancos", Icons.Default.AccountBalance),
+                            Triple("gas_station", "Gasolineras", Icons.Default.LocalGasStation)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Google Places:",
+                            color = Slate400,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        nearbyCategories.forEach { (placeType, label, iconVec) ->
+                            val isSelected = uiState.selectedNearbyCategory == label
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { mapViewModel.searchNearbyGooglePlaces(placeType, label) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = iconVec,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Slate800,
+                                    labelColor = Slate300,
+                                    iconColor = BrandAmber,
+                                    selectedContainerColor = BrandAmber.copy(alpha = 0.25f),
+                                    selectedLabelColor = PureWhite,
+                                    selectedLeadingIconColor = BrandAmber
+                                )
+                            )
+                        }
+                    }
+
+                    if (uiState.nearbyPlaces.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            uiState.nearbyPlaces.forEach { place ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Slate800,
+                                    border = BorderStroke(1.dp, BrandAmber.copy(alpha = 0.55f)),
+                                    modifier = Modifier.clickable { mapViewModel.selectNearbyGooglePlace(place) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Place,
+                                            contentDescription = null,
+                                            tint = BrandAmber,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = place.name,
+                                            color = PureWhite,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 150.dp)
+                                        )
+                                        place.rating?.let { r ->
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.Star,
+                                                contentDescription = null,
+                                                tint = BrandAmber,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = "$r",
+                                                color = BrandAmber,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1147,9 +1310,57 @@ fun PassengerMapScreen(
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .padding(bottom = 6.dp)
                             .testTag("pickup_location_input")
                     )
+
+                    if (!uiState.isUsingRealTimeLocation && uiState.pickupPredictions.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Slate800,
+                            border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                uiState.pickupPredictions.forEach { pred ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { mapViewModel.selectPickupPrediction(pred) }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (pred.isVerifiedCatalog) Icons.Default.Verified else Icons.Default.Place,
+                                            contentDescription = null,
+                                            tint = if (pred.isVerifiedCatalog) BrandEmerald else BrandSkyTint,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = pred.primaryText,
+                                                color = PureWhite,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = pred.secondaryText,
+                                                color = Slate400,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     OutlinedTextField(
                         value = uiState.destinationText,
@@ -1162,14 +1373,82 @@ fun PassengerMapScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
+                        trailingIcon = if (uiState.destinationLatLng != null) {
+                            {
+                                IconButton(
+                                    onClick = {
+                                        mapViewModel.openStreetViewPreview(
+                                            uiState.destinationLatLng,
+                                            uiState.destinationText.ifBlank { "Destino" }
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Streetview,
+                                        contentDescription = "Ver Street View del destino",
+                                        tint = BrandSkyTint
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
                         singleLine = true,
                         colors = darkMapFieldColors(BrandRed),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .padding(bottom = 6.dp)
                             .testTag("destination_location_input")
                     )
+
+                    if (uiState.destinationPredictions.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Slate800,
+                            border = BorderStroke(1.dp, BrandBlue.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                uiState.destinationPredictions.forEach { pred ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { mapViewModel.selectDestinationPrediction(pred) }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (pred.isVerifiedCatalog) Icons.Default.Verified else Icons.Default.Place,
+                                            contentDescription = null,
+                                            tint = if (pred.isVerifiedCatalog) BrandEmerald else BrandSkyTint,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = pred.primaryText,
+                                                color = PureWhite,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = pred.secondaryText,
+                                                color = Slate400,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if (uiState.selectedMode == ServiceMode.INTERCITY) {
                         OutlinedTextField(
@@ -1274,6 +1553,15 @@ fun PassengerMapScreen(
                     } else {
                         uiState.suggestedFareMxn?.let { suggested ->
                             val dist = uiState.estimatedDistanceKm ?: 0.0
+                            val activeRoute = uiState.selectedRoute
+                            val etaTrafficLabel = activeRoute?.let { route ->
+                                val mins = (route.effectiveDurationSeconds / 60).coerceAtLeast(1)
+                                if (route.durationInTrafficSeconds != null) {
+                                    " · ~$mins min c/tráfico"
+                                } else {
+                                    " · ~$mins min"
+                                }
+                            }.orEmpty()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1282,7 +1570,7 @@ fun PassengerMapScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${ViaKaabValidation.formatDistanceKm(dist)} · Tarifa sugerida: $$suggested MXN",
+                                    text = "${ViaKaabValidation.formatDistanceKm(dist)}$etaTrafficLabel · Sugerido: $$suggested MXN",
                                     color = BrandSkyTint,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -1301,6 +1589,39 @@ fun PassengerMapScreen(
                                         .clickable { mapViewModel.updateFareOffer(suggested.toString()) }
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
+                            }
+                            if (uiState.routeOptions.size > 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    uiState.routeOptions.forEachIndexed { idx, opt ->
+                                        val mins = (opt.effectiveDurationSeconds / 60).coerceAtLeast(1)
+                                        val via = opt.summary.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                                        FilterChip(
+                                            selected = idx == uiState.selectedRouteIndex,
+                                            onClick = { mapViewModel.selectAlternativePassengerRoute(idx) },
+                                            label = {
+                                                Text(
+                                                    text = "Ruta ${idx + 1} · ${mins}m$via",
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = Slate800,
+                                                labelColor = Slate300,
+                                                selectedContainerColor = BrandEmerald,
+                                                selectedLabelColor = PureWhite
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -1,9 +1,12 @@
 package com.example.viakaab.data
 
 import com.example.viakaab.BuildConfig
+import com.example.viakaab.model.GoogleNearbyPlace
+import com.example.viakaab.model.GooglePlacePrediction
 import com.example.viakaab.model.NavigationStep
 import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.StreetNavigationRoute
+import com.example.viakaab.model.StreetViewPreviewData
 import com.example.viakaab.util.ViaKaabValidation
 import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.Dispatchers
@@ -226,104 +229,424 @@ class GoogleMapsRepository {
         return best
     }
 
-    suspend fun fetchStreetRoute(origin: LatLng, destination: LatLng): Result<StreetNavigationRoute> =
-        withContext(Dispatchers.IO) {
-            if (!ViaKaabValidation.isValidLatLng(origin) || !ViaKaabValidation.isValidLatLng(destination)) {
-                return@withContext Result.failure(IllegalArgumentException("Coordenadas inválidas para calcular ruta."))
-            }
-            configuredApiKey()?.let { apiKey ->
-                fetchGoogleDirectionsRoute(origin, destination, apiKey)?.let {
-                    return@withContext Result.success(it)
-                }
-            }
-            fetchOsrmRoute(origin, destination)?.let {
-                return@withContext Result.success(it)
+    suspend fun searchPlacesAutocomplete(
+        query: String,
+        biasLatLng: LatLng? = null
+    ): List<GooglePlacePrediction> = withContext(Dispatchers.IO) {
+        val clean = query.trim()
+        if (clean.length < 2) return@withContext emptyList()
+
+        val catalogMatches = VerifiedLocationCatalog.search(clean)
+            .take(3)
+            .map { loc ->
+                GooglePlacePrediction(
+                    placeId = "catalog_${loc.id}",
+                    primaryText = loc.name,
+                    secondaryText = loc.zone,
+                    isVerifiedCatalog = true,
+                    catalogLocationId = loc.id
+                )
             }
 
-            Result.failure(
-                IllegalStateException("No fue posible calcular la ruta vial en este momento. Verifica tu conexión e inténtalo de nuevo.")
-            )
-        }
-
-    private fun fetchGoogleDirectionsRoute(
-        origin: LatLng,
-        destination: LatLng,
-        apiKey: String
-    ): StreetNavigationRoute? {
-        return runCatching {
-            val url = "https://maps.googleapis.com/maps/api/directions/json" +
-                "?origin=${origin.latitude},${origin.longitude}" +
-                "&destination=${destination.latitude},${destination.longitude}" +
-                "&mode=driving&language=es&key=$apiKey"
+        val apiKey = configuredApiKey() ?: return@withContext catalogMatches
+        val remotePredictions = runCatching {
+            val anchor = biasLatLng?.takeIf { ViaKaabValidation.isValidLatLng(it) }
+                ?: VerifiedLocationCatalog.mapCenterFcp.latLng
+            val encodedInput = URLEncoder.encode(clean, "UTF-8")
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = "https://maps.googleapis.com/maps/api/place/autocomplete/json" +
+                "?input=$encodedInput" +
+                "&location=${anchor.latitude},${anchor.longitude}" +
+                "&radius=30000" +
+                "&components=country:mx" +
+                "&language=es" +
+                "&key=$encodedKey"
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
                 val json = JSONObject(body)
-                if (json.optString("status") != "OK") return null
-                val routes = json.optJSONArray("routes") ?: return null
-                if (routes.length() == 0) return null
-                val firstRoute = routes.getJSONObject(0)
-                val encodedOverview = firstRoute
-                    .optJSONObject("overview_polyline")
-                    ?.optString("points")
-                    .orEmpty()
-                val legs = firstRoute.optJSONArray("legs") ?: return null
-                if (legs.length() == 0) return null
-                val firstLeg = legs.getJSONObject(0)
-                val totalDistanceMeters = firstLeg.optJSONObject("distance")?.optInt("value") ?: 0
-                val totalDurationSeconds = firstLeg.optJSONObject("duration")?.optInt("value") ?: 0
-                val stepsJson = firstLeg.optJSONArray("steps")
-                val steps = mutableListOf<NavigationStep>()
-                val detailedPoints = mutableListOf<LatLng>()
-
-                if (stepsJson != null) {
-                    for (i in 0 until stepsJson.length()) {
-                        val s = stepsJson.getJSONObject(i)
-                        val rawHtml = s.optString("html_instructions", "Continúa por la vía")
-                        val cleanInstruction = rawHtml
-                            .replace(Regex("<[^>]*>"), " ")
-                            .replace("&nbsp;", " ")
-                            .replace(Regex("\\s+"), " ")
-                            .trim()
-                        val distM = s.optJSONObject("distance")?.optInt("value") ?: 0
-                        val durS = s.optJSONObject("duration")?.optInt("value") ?: 0
-                        val maneuver = s.optString("maneuver", "straight")
-                        val endLoc = s.optJSONObject("end_location")
-                        val endLat = endLoc?.optDouble("lat") ?: destination.latitude
-                        val endLng = endLoc?.optDouble("lng") ?: destination.longitude
-                        val stepPoly = s.optJSONObject("polyline")?.optString("points").orEmpty()
-                        if (stepPoly.isNotBlank()) {
-                            detailedPoints.addAll(decodePolyline(stepPoly))
-                        }
-                        steps.add(
-                            NavigationStep(
-                                instruction = cleanInstruction,
-                                streetName = cleanInstruction,
-                                distanceMeters = distM,
-                                durationSeconds = durS,
-                                maneuver = maneuver,
-                                endLat = endLat,
-                                endLng = endLng
+                if (json.optString("status") != "OK") return@use emptyList()
+                val arr = json.optJSONArray("predictions") ?: return@use emptyList()
+                buildList {
+                    for (i in 0 until arr.length().coerceAtMost(5)) {
+                        val item = arr.getJSONObject(i)
+                        val placeId = item.optString("place_id", "").trim()
+                        if (placeId.isEmpty()) continue
+                        val sf = item.optJSONObject("structured_formatting")
+                        val primary = sf?.optString("main_text")?.takeIf { it.isNotBlank() }
+                            ?: item.optString("description")
+                        val secondary = sf?.optString("secondary_text").orEmpty()
+                        add(
+                            GooglePlacePrediction(
+                                placeId = placeId,
+                                primaryText = primary,
+                                secondaryText = secondary.ifBlank { "Quintana Roo, México" },
+                                isVerifiedCatalog = false
                             )
                         )
                     }
                 }
+            }
+        }.getOrDefault(emptyList())
 
-                val polyline = if (detailedPoints.size >= 2) {
-                    detailedPoints
-                } else {
-                    decodePolyline(encodedOverview)
+        val seenLabels = catalogMatches.map { it.primaryText.lowercase() }.toMutableSet()
+        val combined = catalogMatches.toMutableList()
+        remotePredictions.forEach { pred ->
+            if (seenLabels.add(pred.primaryText.lowercase())) {
+                combined.add(pred)
+            }
+        }
+        combined.take(6)
+    }
+
+    suspend fun fetchPlaceDetails(placeId: String): Result<GeocodeResult> = withContext(Dispatchers.IO) {
+        if (placeId.startsWith("catalog_")) {
+            val id = placeId.removePrefix("catalog_")
+            val loc = VerifiedLocationCatalog.findById(id)
+                ?: return@withContext Result.failure(IllegalArgumentException("Ubicación de catálogo no encontrada."))
+            return@withContext Result.success(
+                GeocodeResult(
+                    lat = loc.lat,
+                    lng = loc.lng,
+                    formattedAddress = loc.name,
+                    locationId = loc.id,
+                    isVerifiedCatalog = true
+                )
+            )
+        }
+
+        val apiKey = configuredApiKey()
+            ?: return@withContext Result.failure(IllegalStateException("Configura tu MAPS_API_KEY para consultar Google Places."))
+
+        runCatching {
+            val encodedId = URLEncoder.encode(placeId, "UTF-8")
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = "https://maps.googleapis.com/maps/api/place/details/json" +
+                "?place_id=$encodedId" +
+                "&fields=name,formatted_address,geometry" +
+                "&language=es" +
+                "&key=$encodedKey"
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (json.optString("status") != "OK") {
+                    error("No se pudo obtener el detalle del lugar seleccionado.")
                 }
-                if (polyline.size < 2) return null
-                StreetNavigationRoute(
-                    points = polyline,
-                    steps = steps,
-                    totalDistanceMeters = totalDistanceMeters.coerceAtLeast(100),
-                    totalDurationSeconds = totalDurationSeconds.coerceAtLeast(60),
-                    sourceLabel = "Google Maps"
+                val result = json.getJSONObject("result")
+                val name = result.optString("name", "").trim()
+                val formatted = result.optString("formatted_address", name).trim()
+                val loc = result.getJSONObject("geometry").getJSONObject("location")
+                val lat = loc.getDouble("lat")
+                val lng = loc.getDouble("lng")
+                if (!ViaKaabValidation.isValidCoordinate(lat, lng)) {
+                    error("Coordenadas inválidas del lugar.")
+                }
+                val displayName = if (name.isNotBlank() && !formatted.startsWith(name, ignoreCase = true)) {
+                    "$name · $formatted"
+                } else {
+                    formatted.ifBlank { name }
+                }
+                GeocodeResult(
+                    lat = lat,
+                    lng = lng,
+                    formattedAddress = displayName,
+                    isVerifiedCatalog = false
                 )
             }
+        }
+    }
+
+    suspend fun searchNearbyPlaces(
+        center: LatLng,
+        placeType: String,
+        categoryLabel: String
+    ): Result<List<GoogleNearbyPlace>> = withContext(Dispatchers.IO) {
+        if (!ViaKaabValidation.isValidLatLng(center)) {
+            return@withContext Result.failure(IllegalArgumentException("Ubicación inválida para buscar lugares cercanos."))
+        }
+        val apiKey = configuredApiKey()
+            ?: return@withContext Result.failure(IllegalStateException("Configura MAPS_API_KEY para explorar lugares cercanos en Google Maps."))
+
+        runCatching {
+            val encodedType = URLEncoder.encode(placeType, "UTF-8")
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json" +
+                "?location=${center.latitude},${center.longitude}" +
+                "&radius=3500" +
+                "&type=$encodedType" +
+                "&language=es" +
+                "&key=$encodedKey"
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = JSONObject(body)
+                val status = json.optString("status")
+                if (status != "OK" && status != "ZERO_RESULTS") {
+                    error("Google Places respondió: $status")
+                }
+                val results = json.optJSONArray("results") ?: return@use emptyList()
+                buildList {
+                    for (i in 0 until results.length().coerceAtMost(8)) {
+                        val item = results.getJSONObject(i)
+                        val loc = item.optJSONObject("geometry")?.optJSONObject("location") ?: continue
+                        val lat = loc.optDouble("lat")
+                        val lng = loc.optDouble("lng")
+                        if (!ViaKaabValidation.isValidCoordinate(lat, lng)) continue
+                        val placeId = item.optString("place_id", "nearby_$i")
+                        val name = item.optString("name", "").trim()
+                        if (name.isEmpty()) continue
+                        val vicinity = item.optString("vicinity", "Felipe Carrillo Puerto")
+                        val rating = if (item.has("rating")) item.optDouble("rating") else null
+                        val openNow = item.optJSONObject("opening_hours")?.let {
+                            if (it.has("open_now")) it.optBoolean("open_now") else null
+                        }
+                        add(
+                            GoogleNearbyPlace(
+                                placeId = placeId,
+                                name = name,
+                                vicinity = vicinity,
+                                lat = lat,
+                                lng = lng,
+                                rating = rating,
+                                isOpenNow = openNow,
+                                categoryLabel = categoryLabel
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun fetchDrivingEtaMatrix(
+        origin: LatLng,
+        destinations: List<LatLng>
+    ): Map<Int, Pair<Int, Int>> = withContext(Dispatchers.IO) {
+        if (!ViaKaabValidation.isValidLatLng(origin) || destinations.isEmpty()) return@withContext emptyMap()
+        val apiKey = configuredApiKey() ?: return@withContext emptyMap()
+        runCatching {
+            val capped = destinations.take(10)
+            val destParam = capped.joinToString("|") { "${it.latitude},${it.longitude}" }
+            val encodedDest = URLEncoder.encode(destParam, "UTF-8")
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = "https://maps.googleapis.com/maps/api/distancematrix/json" +
+                "?origins=${origin.latitude},${origin.longitude}" +
+                "&destinations=$encodedDest" +
+                "&mode=driving" +
+                "&departure_time=now" +
+                "&language=es" +
+                "&key=$encodedKey"
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (json.optString("status") != "OK") return@use emptyMap()
+                val rows = json.optJSONArray("rows") ?: return@use emptyMap()
+                if (rows.length() == 0) return@use emptyMap()
+                val elements = rows.getJSONObject(0).optJSONArray("elements") ?: return@use emptyMap()
+                buildMap {
+                    for (i in 0 until elements.length()) {
+                        val el = elements.getJSONObject(i)
+                        if (el.optString("status") == "OK") {
+                            val distM = el.optJSONObject("distance")?.optInt("value") ?: continue
+                            val durSec = el.optJSONObject("duration_in_traffic")?.optInt("value")
+                                ?: el.optJSONObject("duration")?.optInt("value")
+                                ?: continue
+                            put(i, distM to durSec)
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun snapLocationToRoad(latLng: LatLng): LatLng? = withContext(Dispatchers.IO) {
+        if (!ViaKaabValidation.isValidLatLng(latLng)) return@withContext null
+        val apiKey = configuredApiKey() ?: return@withContext null
+        runCatching {
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = "https://roads.googleapis.com/v1/snapToRoads" +
+                "?path=${latLng.latitude},${latLng.longitude}&key=$encodedKey"
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val json = JSONObject(response.body?.string().orEmpty())
+                val snapped = json.optJSONArray("snappedPoints") ?: return@use null
+                if (snapped.length() == 0) return@use null
+                val loc = snapped.getJSONObject(0).getJSONObject("location")
+                val lat = loc.getDouble("latitude")
+                val lng = loc.getDouble("longitude")
+                if (ViaKaabValidation.isValidCoordinate(lat, lng)) LatLng(lat, lng) else null
+            }
         }.getOrNull()
+    }
+
+    suspend fun checkStreetViewAvailability(
+        latLng: LatLng,
+        label: String
+    ): Result<StreetViewPreviewData> = withContext(Dispatchers.IO) {
+        if (!ViaKaabValidation.isValidLatLng(latLng)) {
+            return@withContext Result.failure(IllegalArgumentException("Coordenadas inválidas para Street View."))
+        }
+        val apiKey = configuredApiKey()
+            ?: return@withContext Result.failure(IllegalStateException("Configura MAPS_API_KEY para consultar Street View."))
+
+        runCatching {
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val metaUrl = "https://maps.googleapis.com/maps/api/streetview/metadata" +
+                "?location=${latLng.latitude},${latLng.longitude}&radius=120&source=outdoor&key=$encodedKey"
+            val request = Request.Builder().url(metaUrl).build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = JSONObject(body)
+                val status = json.optString("status")
+                if (status != "OK") {
+                    error("No hay cobertura de Google Street View disponible en este punto.")
+                }
+                val panoLoc = json.optJSONObject("location")
+                val finalLat = panoLoc?.optDouble("lat") ?: latLng.latitude
+                val finalLng = panoLoc?.optDouble("lng") ?: latLng.longitude
+                val copyright = json.optString("copyright").takeIf { it.isNotBlank() }
+                val imageUrl = "https://maps.googleapis.com/maps/api/streetview" +
+                    "?size=720x360&location=$finalLat,$finalLng&fov=90&pitch=4&source=outdoor&key=$encodedKey"
+                StreetViewPreviewData(
+                    lat = finalLat,
+                    lng = finalLng,
+                    locationLabel = label,
+                    imageUrl = imageUrl,
+                    isAvailable = true,
+                    copyright = copyright
+                )
+            }
+        }
+    }
+
+    suspend fun fetchStreetRoute(origin: LatLng, destination: LatLng): Result<StreetNavigationRoute> {
+        return fetchStreetRouteOptions(origin, destination).map { it.first() }
+    }
+
+    suspend fun fetchStreetRouteOptions(
+        origin: LatLng,
+        destination: LatLng
+    ): Result<List<StreetNavigationRoute>> = withContext(Dispatchers.IO) {
+        if (!ViaKaabValidation.isValidLatLng(origin) || !ViaKaabValidation.isValidLatLng(destination)) {
+            return@withContext Result.failure(IllegalArgumentException("Coordenadas inválidas para calcular ruta."))
+        }
+        configuredApiKey()?.let { apiKey ->
+            val googleRoutes = fetchGoogleDirectionsRoutes(origin, destination, apiKey)
+            if (googleRoutes.isNotEmpty()) {
+                return@withContext Result.success(googleRoutes)
+            }
+        }
+        fetchOsrmRoute(origin, destination)?.let {
+            return@withContext Result.success(listOf(it))
+        }
+
+        Result.failure(
+            IllegalStateException("No fue posible calcular la ruta vial en este momento. Verifica tu conexión e inténtalo de nuevo.")
+        )
+    }
+
+    private fun fetchGoogleDirectionsRoutes(
+        origin: LatLng,
+        destination: LatLng,
+        apiKey: String
+    ): List<StreetNavigationRoute> {
+        return runCatching {
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = "https://maps.googleapis.com/maps/api/directions/json" +
+                "?origin=${origin.latitude},${origin.longitude}" +
+                "&destination=${destination.latitude},${destination.longitude}" +
+                "&mode=driving&alternatives=true&departure_time=now&traffic_model=best_guess" +
+                "&language=es&region=mx&key=$encodedKey"
+            val request = Request.Builder().url(url).build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (json.optString("status") != "OK") return emptyList()
+                val routes = json.optJSONArray("routes") ?: return emptyList()
+                buildList {
+                    for (rIdx in 0 until routes.length().coerceAtMost(3)) {
+                        val firstRoute = routes.getJSONObject(rIdx)
+                        val summary = firstRoute.optString("summary", "").trim()
+                        val copyrights = firstRoute.optString("copyrights", "").trim()
+                        val encodedOverview = firstRoute
+                            .optJSONObject("overview_polyline")
+                            ?.optString("points")
+                            .orEmpty()
+                        val legs = firstRoute.optJSONArray("legs") ?: continue
+                        if (legs.length() == 0) continue
+                        val firstLeg = legs.getJSONObject(0)
+                        val totalDistanceMeters = firstLeg.optJSONObject("distance")?.optInt("value") ?: 0
+                        val totalDurationSeconds = firstLeg.optJSONObject("duration")?.optInt("value") ?: 0
+                        val trafficDurationSeconds = firstLeg.optJSONObject("duration_in_traffic")
+                            ?.optInt("value")
+                            ?.takeIf { it > 0 }
+                        val stepsJson = firstLeg.optJSONArray("steps")
+                        val steps = mutableListOf<NavigationStep>()
+                        val detailedPoints = mutableListOf<LatLng>()
+
+                        if (stepsJson != null) {
+                            for (i in 0 until stepsJson.length()) {
+                                val s = stepsJson.getJSONObject(i)
+                                val rawHtml = s.optString("html_instructions", "Continúa por la vía")
+                                val cleanInstruction = rawHtml
+                                    .replace(Regex("<[^>]*>"), " ")
+                                    .replace("&nbsp;", " ")
+                                    .replace(Regex("\\s+"), " ")
+                                    .trim()
+                                val distM = s.optJSONObject("distance")?.optInt("value") ?: 0
+                                val durS = s.optJSONObject("duration")?.optInt("value") ?: 0
+                                val maneuver = s.optString("maneuver", "straight")
+                                val endLoc = s.optJSONObject("end_location")
+                                val endLat = endLoc?.optDouble("lat") ?: destination.latitude
+                                val endLng = endLoc?.optDouble("lng") ?: destination.longitude
+                                val stepPoly = s.optJSONObject("polyline")?.optString("points").orEmpty()
+                                if (stepPoly.isNotBlank()) {
+                                    detailedPoints.addAll(decodePolyline(stepPoly))
+                                }
+                                steps.add(
+                                    NavigationStep(
+                                        instruction = cleanInstruction,
+                                        streetName = cleanInstruction,
+                                        distanceMeters = distM,
+                                        durationSeconds = durS,
+                                        maneuver = maneuver,
+                                        endLat = endLat,
+                                        endLng = endLng
+                                    )
+                                )
+                            }
+                        }
+
+                        val polyline = if (detailedPoints.size >= 2) {
+                            detailedPoints
+                        } else {
+                            decodePolyline(encodedOverview)
+                        }
+                        if (polyline.size >= 2) {
+                            add(
+                                StreetNavigationRoute(
+                                    points = polyline,
+                                    steps = steps,
+                                    totalDistanceMeters = totalDistanceMeters.coerceAtLeast(100),
+                                    totalDurationSeconds = totalDurationSeconds.coerceAtLeast(60),
+                                    sourceLabel = if (trafficDurationSeconds != null) {
+                                        "Google Maps · Tráfico real"
+                                    } else {
+                                        "Google Maps"
+                                    },
+                                    summary = summary,
+                                    durationInTrafficSeconds = trafficDurationSeconds,
+                                    copyrights = copyrights
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun fetchOsrmRoute(origin: LatLng, destination: LatLng): StreetNavigationRoute? {

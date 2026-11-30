@@ -97,8 +97,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.viakaab.BuildConfig
 import com.example.viakaab.data.CarrilloLandmark
 import com.example.viakaab.data.VerifiedLocationCatalog
+import com.example.viakaab.model.GoogleMapLayerMode
+import com.example.viakaab.model.GoogleNearbyPlace
 import com.example.viakaab.model.MapVehicleType
 import com.example.viakaab.model.OnlineMapUnit
+import com.example.viakaab.ui.theme.BrandAmber
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandRed
@@ -423,6 +426,32 @@ private fun createUberDestinationDescriptor(context: Context): BitmapDescriptor 
     return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
 
+private fun createNearbyPlaceDescriptor(context: Context): BitmapDescriptor {
+    val density = context.resources.displayMetrics.density
+    val sizePx = (34 * density).roundToInt()
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = BrandAmber.copy(alpha = 0.28f).toArgb()
+    }
+    canvas.drawCircle(cx, cy, sizePx * 0.45f, haloPaint)
+
+    val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PureWhite.toArgb()
+    }
+    canvas.drawCircle(cx, cy, sizePx * 0.30f, outerPaint)
+
+    val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = BrandAmber.toArgb()
+    }
+    canvas.drawCircle(cx, cy, sizePx * 0.22f, corePaint)
+
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
+}
+
 private fun createUberVehicleDescriptor(
     context: Context,
     isPrimary: Boolean = true
@@ -676,6 +705,13 @@ fun ViaKaabInteractiveMap(
     badgeTopPaddingDp: Dp = 18.dp,
     showTopStatusPill: Boolean = true,
     recenterTrigger: Int = 0,
+    mapLayerMode: GoogleMapLayerMode = GoogleMapLayerMode.DARK_NOCTURNE,
+    isTrafficEnabled: Boolean = true,
+    alternativeRoutes: List<List<LatLng>> = emptyList(),
+    onSelectAlternativeRoute: ((Int) -> Unit)? = null,
+    nearbyPlaces: List<GoogleNearbyPlace> = emptyList(),
+    onNearbyPlaceSelected: ((GoogleNearbyPlace) -> Unit)? = null,
+    onNativePoiTap: ((LatLng, String) -> Unit)? = null,
     onMapTap: ((LatLng) -> Unit)? = null,
     onGoogleMapReady: ((GoogleMap) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -747,6 +783,8 @@ fun ViaKaabInteractiveMap(
         val mapView = rememberMapViewWithLifecycle()
         var googleMapRef by remember { mutableStateOf<GoogleMap?>(null) }
         val unitMarkers = remember { mutableStateMapOf<String, Marker>() }
+        val nearbyMarkerMap = remember { mutableStateMapOf<Marker, GoogleNearbyPlace>() }
+        val altRouteMap = remember { mutableStateMapOf<Polyline, Int>() }
         var pickupMarker by remember { mutableStateOf<Marker?>(null) }
         var destinationMarker by remember { mutableStateOf<Marker?>(null) }
         var routeGlowPolyline by remember { mutableStateOf<Polyline?>(null) }
@@ -759,6 +797,33 @@ fun ViaKaabInteractiveMap(
         var pickupAnchorVersion by remember { mutableIntStateOf(0) }
         var lastFramedDest by remember { mutableStateOf<LatLng?>(null) }
         var lastFramedRouteCount by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(googleMapRef, mapLayerMode, isTrafficEnabled) {
+            val gMap = googleMapRef ?: return@LaunchedEffect
+            when (mapLayerMode) {
+                GoogleMapLayerMode.DARK_NOCTURNE -> {
+                    gMap.mapType = GoogleMap.MAP_TYPE_NORMAL
+                    runCatching { gMap.setMapStyle(MapStyleOptions(UBER_DARK_MAP_STYLE_JSON)) }
+                }
+                GoogleMapLayerMode.STANDARD -> {
+                    gMap.mapType = GoogleMap.MAP_TYPE_NORMAL
+                    runCatching { gMap.setMapStyle(null) }
+                }
+                GoogleMapLayerMode.SATELLITE -> {
+                    gMap.mapType = GoogleMap.MAP_TYPE_SATELLITE
+                    runCatching { gMap.setMapStyle(null) }
+                }
+                GoogleMapLayerMode.HYBRID -> {
+                    gMap.mapType = GoogleMap.MAP_TYPE_HYBRID
+                    runCatching { gMap.setMapStyle(null) }
+                }
+                GoogleMapLayerMode.TERRAIN -> {
+                    gMap.mapType = GoogleMap.MAP_TYPE_TERRAIN
+                    runCatching { gMap.setMapStyle(null) }
+                }
+            }
+            gMap.isTrafficEnabled = isTrafficEnabled
+        }
 
         LaunchedEffect(pickupLatLng, destinationLatLng, recenterTrigger) {
             val currentPickup = pickupLatLng
@@ -784,12 +849,17 @@ fun ViaKaabInteractiveMap(
 
         val effectiveUnitsKey = effectiveUnits.map { "${it.id}:${it.vehicleType}:${it.isPrimary}:${it.label}" }
 
+        val nearbyPlacesKey = nearbyPlaces.map { it.placeId }
+        val altRoutesKey = alternativeRoutes.map { it.size }
+
         LaunchedEffect(
             googleMapRef,
             pickupAnchorVersion,
             destinationLatLng,
             routeColor,
             effectiveUnitsKey,
+            nearbyPlacesKey,
+            altRoutesKey,
             isSearchingDrivers,
             destinationTitle,
             hasLocationPermission,
@@ -800,6 +870,8 @@ fun ViaKaabInteractiveMap(
             val gMap = googleMapRef ?: return@LaunchedEffect
             gMap.clear()
             unitMarkers.clear()
+            nearbyMarkerMap.clear()
+            altRouteMap.clear()
             pickupMarker = null
             destinationMarker = null
             routeGlowPolyline = null
@@ -872,6 +944,24 @@ fun ViaKaabInteractiveMap(
                 }
             }
 
+            if (nearbyPlaces.isNotEmpty()) {
+                val poiIcon = createNearbyPlaceDescriptor(context)
+                nearbyPlaces.forEach { place ->
+                    val ratingSuffix = place.rating?.let { " · ★ $it" }.orEmpty()
+                    gMap.addMarker(
+                        MarkerOptions()
+                            .position(place.latLng)
+                            .title(place.name)
+                            .snippet("${place.vicinity}$ratingSuffix")
+                            .anchor(0.5f, 0.5f)
+                            .zIndex(3.5f)
+                            .icon(poiIcon)
+                    )?.let { marker ->
+                        nearbyMarkerMap[marker] = place
+                    }
+                }
+            }
+
             if (destinationLatLng != null) {
                 val initialRoutePoints = if (pickupLatLng != null && routePolylinePoints.size >= 2) {
                     ensureRouteEndpointsAnchored(pickupLatLng, destinationLatLng, routePolylinePoints)
@@ -879,6 +969,29 @@ fun ViaKaabInteractiveMap(
                     emptyList()
                 }
                 activeCurvedRoute = initialRoutePoints
+
+                alternativeRoutes.forEachIndexed { altIdx, altPts ->
+                    if (altPts.size >= 2) {
+                        val anchoredAlt = if (pickupLatLng != null) {
+                            ensureRouteEndpointsAnchored(pickupLatLng, destinationLatLng, altPts)
+                        } else {
+                            altPts
+                        }
+                        gMap.addPolyline(
+                            PolylineOptions()
+                                .addAll(anchoredAlt)
+                                .color(Slate400.copy(alpha = 0.65f).toArgb())
+                                .width(8f)
+                                .clickable(true)
+                                .jointType(JointType.ROUND)
+                                .startCap(RoundCap())
+                                .endCap(RoundCap())
+                                .zIndex(0.5f)
+                        )?.let { poly ->
+                            altRouteMap[poly] = altIdx
+                        }
+                    }
+                }
 
                 destinationMarker = gMap.addMarker(
                     MarkerOptions()
@@ -1099,6 +1212,9 @@ fun ViaKaabInteractiveMap(
         }
 
         val latestOnMapTap by rememberUpdatedState(onMapTap)
+        val latestOnNativePoiTap by rememberUpdatedState(onNativePoiTap)
+        val latestOnNearbyPlaceSelected by rememberUpdatedState(onNearbyPlaceSelected)
+        val latestOnSelectAlternativeRoute by rememberUpdatedState(onSelectAlternativeRoute)
 
         Box(modifier = modifier.fillMaxSize()) {
             AndroidView(
@@ -1109,9 +1225,14 @@ fun ViaKaabInteractiveMap(
                                 gMap.setMapStyle(MapStyleOptions(UBER_DARK_MAP_STYLE_JSON))
                             }
                             gMap.isBuildingsEnabled = true
+                            gMap.isIndoorEnabled = true
+                            gMap.isTrafficEnabled = isTrafficEnabled
                             gMap.uiSettings.isMapToolbarEnabled = false
-                            gMap.uiSettings.isCompassEnabled = false
+                            gMap.uiSettings.isCompassEnabled = true
                             gMap.uiSettings.isMyLocationButtonEnabled = false
+                            gMap.uiSettings.isZoomGesturesEnabled = true
+                            gMap.uiSettings.isTiltGesturesEnabled = true
+                            gMap.uiSettings.isRotateGesturesEnabled = true
                             googleMapRef = gMap
                             onGoogleMapReady?.invoke(gMap)
                             gMap.moveCamera(
@@ -1125,6 +1246,25 @@ fun ViaKaabInteractiveMap(
                             )
                             gMap.setOnMapClickListener { latLng ->
                                 latestOnMapTap?.invoke(latLng)
+                            }
+                            gMap.setOnPoiClickListener { poi ->
+                                latestOnNativePoiTap?.invoke(poi.latLng, poi.name)
+                            }
+                            gMap.setOnMarkerClickListener { marker ->
+                                val nearby = nearbyMarkerMap[marker]
+                                if (nearby != null && latestOnNearbyPlaceSelected != null) {
+                                    marker.showInfoWindow()
+                                    latestOnNearbyPlaceSelected?.invoke(nearby)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            gMap.setOnPolylineClickListener { poly ->
+                                val altIdx = altRouteMap[poly]
+                                if (altIdx != null) {
+                                    latestOnSelectAlternativeRoute?.invoke(altIdx)
+                                }
                             }
                         }
                     }

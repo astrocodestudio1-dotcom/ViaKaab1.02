@@ -2,6 +2,9 @@ package com.example.viakaab
 
 import com.example.viakaab.data.VerifiedLocationCatalog
 import com.example.viakaab.data.VerifiedLocationCategory
+import com.example.viakaab.model.GoogleMapLayerMode
+import com.example.viakaab.model.GoogleNearbyPlace
+import com.example.viakaab.model.StreetNavigationRoute
 import com.example.viakaab.util.ValidationResult
 import com.example.viakaab.util.ViaKaabValidation
 import com.google.android.gms.maps.model.LatLng
@@ -155,5 +158,44 @@ class ViaKaabCoreValidationTest {
         assertEquals("8 min", ViaKaabValidation.formatEtaMinutes(8))
         assertEquals("1h 30m", ViaKaabValidation.formatEtaMinutes(90))
         assertEquals("±12 m", ViaKaabValidation.formatAccuracyMeters(11.8f))
+    }
+
+    @Test
+    fun `google map layer mode cycles cleanly across all map types`() {
+        var mode = GoogleMapLayerMode.DARK_NOCTURNE
+        val visited = mutableListOf(mode)
+        repeat(GoogleMapLayerMode.entries.size) {
+            mode = mode.next()
+            visited.add(mode)
+        }
+        assertEquals(GoogleMapLayerMode.DARK_NOCTURNE, visited.last())
+        assertEquals(GoogleMapLayerMode.entries.size, visited.dropLast(1).distinct().size)
+    }
+
+    @Test
+    fun `street navigation route prefers traffic duration when available and nearby place exposes latLng`() {
+        val routeWithoutTraffic = StreetNavigationRoute(
+            points = emptyList(),
+            steps = emptyList(),
+            totalDistanceMeters = 1450,
+            totalDurationSeconds = 240,
+            durationInTrafficSeconds = null
+        )
+        assertEquals(240, routeWithoutTraffic.effectiveDurationSeconds)
+
+        val routeWithTraffic = routeWithoutTraffic.copy(durationInTrafficSeconds = 330)
+        assertEquals(330, routeWithTraffic.effectiveDurationSeconds)
+
+        val place = GoogleNearbyPlace(
+            placeId = "place_123",
+            name = "Farmacia Centro",
+            vicinity = "Av. Benito Juárez, Centro",
+            lat = 19.5775,
+            lng = -88.0453,
+            rating = 4.6,
+            categoryLabel = "Farmacias"
+        )
+        assertEquals(19.5775, place.latLng.latitude, 0.00001)
+        assertEquals(-88.0453, place.latLng.longitude, 0.00001)
     }
 }
