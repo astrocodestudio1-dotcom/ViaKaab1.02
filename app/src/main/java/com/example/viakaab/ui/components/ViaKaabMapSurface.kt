@@ -786,21 +786,44 @@ fun ViaKaabInteractiveMap(
         val mapView = rememberMapViewWithLifecycle()
         var googleMapRef by remember { mutableStateOf<GoogleMap?>(null) }
         val unitMarkers = remember { mutableStateMapOf<String, Marker>() }
+        var pickupMarker by remember { mutableStateOf<Marker?>(null) }
+        var destinationMarker by remember { mutableStateOf<Marker?>(null) }
         var routeGlowPolyline by remember { mutableStateOf<Polyline?>(null) }
         var routeCorePolyline by remember { mutableStateOf<Polyline?>(null) }
         var shimmerPolyline by remember { mutableStateOf<Polyline?>(null) }
         var sonarCircleOuter by remember { mutableStateOf<Circle?>(null) }
         var sonarCircleInner by remember { mutableStateOf<Circle?>(null) }
         var activeCurvedRoute by remember { mutableStateOf<List<LatLng>>(emptyList()) }
+        var cameraPickupAnchor by remember { mutableStateOf<LatLng?>(null) }
+        var pickupAnchorVersion by remember { mutableIntStateOf(0) }
+        var lastFramedDest by remember { mutableStateOf<LatLng?>(null) }
+        var lastFramedRouteCount by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(pickupLatLng, destinationLatLng, recenterTrigger) {
+            val anchor = cameraPickupAnchor
+            val movedMeters = if (anchor != null) {
+                val dLat = pickupLatLng.latitude - anchor.latitude
+                val dLng = (pickupLatLng.longitude - anchor.longitude) *
+                    cos(Math.toRadians((pickupLatLng.latitude + anchor.latitude) * 0.5))
+                111_320.0 * hypot(dLat, dLng)
+            } else {
+                Double.MAX_VALUE
+            }
+            if (anchor == null || movedMeters > 90.0 || lastFramedDest != destinationLatLng) {
+                cameraPickupAnchor = pickupLatLng
+                pickupAnchorVersion++
+            }
+        }
+
+        val effectiveUnitsKey = effectiveUnits.map { "${it.id}:${it.vehicleType}:${it.isPrimary}:${it.label}" }
 
         LaunchedEffect(
             googleMapRef,
-            pickupLatLng,
+            pickupAnchorVersion,
             destinationLatLng,
             routeColor,
-            effectiveUnits.map { "${it.id}:${it.vehicleType}:${it.isPrimary}:${it.label}" },
+            effectiveUnitsKey,
             isSearchingDrivers,
-            pickupTitle,
             destinationTitle,
             hasLocationPermission,
             topOverlayReserveDp,
@@ -810,6 +833,8 @@ fun ViaKaabInteractiveMap(
             val gMap = googleMapRef ?: return@LaunchedEffect
             gMap.clear()
             unitMarkers.clear()
+            pickupMarker = null
+            destinationMarker = null
             routeGlowPolyline = null
             routeCorePolyline = null
             shimmerPolyline = null
@@ -842,7 +867,7 @@ fun ViaKaabInteractiveMap(
                     .fillColor(BrandBlue.copy(alpha = 0.10f).toArgb())
             )
 
-            gMap.addMarker(
+            pickupMarker = gMap.addMarker(
                 MarkerOptions()
                     .position(pickupLatLng)
                     .title(pickupTitle)
@@ -880,13 +905,13 @@ fun ViaKaabInteractiveMap(
 
             if (destinationLatLng != null) {
                 val initialRoutePoints = if (routePolylinePoints.size >= 2) {
-                    routePolylinePoints
+                    ensureRouteEndpointsAnchored(pickupLatLng, destinationLatLng, routePolylinePoints)
                 } else {
                     buildCurvedRoutePoints(pickupLatLng, destinationLatLng, steps = 44)
                 }
                 activeCurvedRoute = initialRoutePoints
 
-                gMap.addMarker(
+                destinationMarker = gMap.addMarker(
                     MarkerOptions()
                         .position(destinationLatLng)
                         .title(destinationTitle)
@@ -927,6 +952,8 @@ fun ViaKaabInteractiveMap(
                         .zIndex(3f)
                 )
 
+                lastFramedDest = destinationLatLng
+                lastFramedRouteCount = routePolylinePoints.size
                 runCatching {
                     val builder = LatLngBounds.Builder()
                         .include(pickupLatLng)
@@ -944,6 +971,8 @@ fun ViaKaabInteractiveMap(
                     }
                 }
             } else {
+                lastFramedDest = null
+                lastFramedRouteCount = 0
                 activeCurvedRoute = emptyList()
                 val camTarget = effectiveUnits.firstOrNull { it.isPrimary }?.let {
                     LatLng(it.lat, it.lng)
@@ -957,17 +986,46 @@ fun ViaKaabInteractiveMap(
             }
         }
 
-        // Smoothly update street route polylines in-place as driver moves or recalculates without clearing markers
+        // Update pickup pin + sonar circles smoothly in-place without clearing markers or resetting camera
+        LaunchedEffect(googleMapRef, pickupLatLng, pickupTitle, pickupSnippet) {
+            if (googleMapRef == null) return@LaunchedEffect
+            pickupMarker?.apply {
+                position = pickupLatLng
+                title = pickupTitle
+                snippet = pickupSnippet
+            }
+            sonarCircleOuter?.center = pickupLatLng
+            sonarCircleInner?.center = pickupLatLng
+        }
+
+        // Smoothly update street route polylines in-place as route arrives or driver moves without clearing markers
         LaunchedEffect(googleMapRef, routePolylinePoints, pickupLatLng, destinationLatLng) {
-            if (googleMapRef == null || destinationLatLng == null) return@LaunchedEffect
+            val gMap = googleMapRef ?: return@LaunchedEffect
+            if (destinationLatLng == null) return@LaunchedEffect
             val updated = if (routePolylinePoints.size >= 2) {
-                routePolylinePoints
+                ensureRouteEndpointsAnchored(pickupLatLng, destinationLatLng, routePolylinePoints)
             } else {
                 buildCurvedRoutePoints(pickupLatLng, destinationLatLng, steps = 44)
             }
             activeCurvedRoute = updated
             routeGlowPolyline?.points = updated
             routeCorePolyline?.points = updated
+
+            // Frame route bounds cleanly once async street route points arrive for this destination
+            if (routePolylinePoints.size >= 2 &&
+                (lastFramedDest != destinationLatLng || lastFramedRouteCount < 2)
+            ) {
+                lastFramedDest = destinationLatLng
+                lastFramedRouteCount = routePolylinePoints.size
+                runCatching {
+                    val builder = LatLngBounds.Builder()
+                        .include(pickupLatLng)
+                        .include(destinationLatLng)
+                    updated.forEach { builder.include(it) }
+                    val padPx = with(density) { 48.dp.roundToPx() }
+                    gMap.animateCamera(CameraUpdateFactory.newLatLngBounds(builder.build(), padPx))
+                }
+            }
         }
 
         // Frame-synced smooth Uber/DiDi telemetry tweening, radar sonar & route shimmer (~30fps JNI updates)
@@ -1306,11 +1364,11 @@ private fun InteractiveCarrilloMapCanvas(
     val sonarWave2 = ((elapsedSeconds / if (isSearchingDrivers) 1.55f else 2.2f) + 0.5f) % 1f
     val routeShimmerT = (elapsedSeconds / 2.2f) % 1.25f
 
-    // Interactive pan/zoom deltas that auto-reset on recenter or route change
+    // Interactive pan/zoom deltas that auto-reset only on explicit recenter or destination change
     var panLatDelta by remember { mutableDoubleStateOf(0.0) }
     var panLngDelta by remember { mutableDoubleStateOf(0.0) }
     var zoomDelta by remember { mutableDoubleStateOf(0.0) }
-    LaunchedEffect(pickupLatLng, destinationLatLng, recenterTrigger) {
+    LaunchedEffect(destinationLatLng, recenterTrigger) {
         panLatDelta = 0.0
         panLngDelta = 0.0
         zoomDelta = 0.0
@@ -1321,6 +1379,15 @@ private fun InteractiveCarrilloMapCanvas(
     var rawMaxLat = max(pickupLatLng.latitude, destinationLatLng?.latitude ?: pickupLatLng.latitude)
     var rawMinLng = min(pickupLatLng.longitude, destinationLatLng?.longitude ?: pickupLatLng.longitude)
     var rawMaxLng = max(pickupLatLng.longitude, destinationLatLng?.longitude ?: pickupLatLng.longitude)
+
+    if (destinationLatLng != null && routePolylinePoints.size >= 2) {
+        routePolylinePoints.forEach { pt ->
+            rawMinLat = min(rawMinLat, pt.latitude)
+            rawMaxLat = max(rawMaxLat, pt.latitude)
+            rawMinLng = min(rawMinLng, pt.longitude)
+            rawMaxLng = max(rawMaxLng, pt.longitude)
+        }
+    }
 
     effectiveUnits.forEach { unit ->
         rawMinLat = min(rawMinLat, unit.lat)
@@ -1527,7 +1594,16 @@ private fun InteractiveCarrilloMapCanvas(
                 val coreStrokePx = 4.2.dp.toPx()
                 val shimmerStrokePx = 4.8.dp.toPx()
                 if (routePolylinePoints.size >= 2) {
-                    val streetOffsets = routePolylinePoints.map { toOffset(it) }
+                    val rawOffsets = routePolylinePoints.map { toOffset(it) }
+                    val streetOffsets = buildList {
+                        if ((rawOffsets.first() - originPos).getDistance() > 3f) {
+                            add(originPos)
+                        }
+                        addAll(rawOffsets)
+                        if ((rawOffsets.last() - destPos).getDistance() > 3f) {
+                            add(destPos)
+                        }
+                    }
                     val streetPath = Path().apply {
                         moveTo(streetOffsets.first().x, streetOffsets.first().y)
                         for (i in 1 until streetOffsets.size) {
@@ -2186,4 +2262,25 @@ private fun DrawScope.drawDidiDeliveryMoto(
             style = Stroke(width = 1f * scale)
         )
     }
+}
+
+private fun ensureRouteEndpointsAnchored(
+    origin: LatLng,
+    destination: LatLng,
+    points: List<LatLng>
+): List<LatLng> {
+    if (points.isEmpty()) return listOf(origin, destination)
+    fun approxMeters(a: LatLng, b: LatLng): Double {
+        val dLat = a.latitude - b.latitude
+        val dLng = (a.longitude - b.longitude) * cos(Math.toRadians((a.latitude + b.latitude) * 0.5))
+        return 111_320.0 * hypot(dLat, dLng)
+    }
+    val anchored = points.toMutableList()
+    if (approxMeters(anchored.first(), origin) > 6.0) {
+        anchored.add(0, origin)
+    }
+    if (approxMeters(anchored.last(), destination) > 6.0) {
+        anchored.add(destination)
+    }
+    return anchored
 }

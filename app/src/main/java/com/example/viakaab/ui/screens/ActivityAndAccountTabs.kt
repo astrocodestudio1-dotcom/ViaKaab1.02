@@ -7,12 +7,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,12 +63,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.model.InboxMessage
 import com.example.viakaab.model.PassengerRatingState
 import com.example.viakaab.model.ScheduledRide
@@ -101,33 +108,76 @@ fun ActivityTabContent(
             .widthIn(max = 600.dp)
             .background(Brush.verticalGradient(colors = listOf(Slate950, Slate900)))
             .verticalScroll(rememberScrollState())
-            .padding(24.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
-        Row(
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(bottom = 16.dp)
         ) {
-            Text(
-                text = "Actividad",
-                color = PureWhite,
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Slate800,
-                border = BorderStroke(1.dp, Slate700)
-            ) {
-                Text(
-                    text = "${trips.size} viajes · ${scheduledRides.size} reservas",
-                    color = BrandSkyTint,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+            val useStackedHeader = maxWidth < 310.dp || fontScale > 1.25f
+            if (useStackedHeader) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Actividad",
+                        color = PureWhite,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Slate800,
+                        border = BorderStroke(1.dp, Slate700)
+                    ) {
+                        Text(
+                            text = "${trips.size} viajes · ${scheduledRides.size} reservas",
+                            color = BrandSkyTint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Actividad",
+                        color = PureWhite,
+                        fontSize = 26.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Slate800,
+                        border = BorderStroke(1.dp, Slate700)
+                    ) {
+                        Text(
+                            text = "${trips.size} viajes · ${scheduledRides.size} reservas",
+                            color = BrandSkyTint,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -137,6 +187,8 @@ fun ActivityTabContent(
                 color = BrandSkyTint,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
             )
             scheduledRides.forEach { ride ->
@@ -174,12 +226,16 @@ fun ActivityTabContent(
                                 text = ride.destination,
                                 color = PureWhite,
                                 fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${ride.dateLabel} · ${ride.timeLabel} · ${ride.mode.label}",
                                 color = Slate400,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         TextButton(onClick = { onCancelScheduled(ride.id) }) {
@@ -293,6 +349,8 @@ fun ActivityTabContent(
                                 color = PureWhite,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -305,6 +363,8 @@ fun ActivityTabContent(
                                     color = BrandEmerald,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -318,8 +378,11 @@ fun ActivityTabContent(
                                 text = "${trip.timestampLabel} · ${trip.statusLabel}",
                                 color = Slate400,
                                 fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.Replay,
@@ -328,7 +391,14 @@ fun ActivityTabContent(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Repetir", color = BrandSkyTint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "Repetir",
+                                    color = BrandSkyTint,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -360,9 +430,19 @@ fun AccountTabContent(
 
     val unreadCount = inboxMessages.count { it.isUnread }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            showLogoutConfirm = false
+            showInboxDialog = false
+            showIncentivesDialog = false
+            showRoleSwitcherDialog = false
+        }
+    }
+
     if (showLogoutConfirm) {
         AlertDialog(
             onDismissRequest = { showLogoutConfirm = false },
+            properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -387,37 +467,67 @@ fun AccountTabContent(
     if (showInboxDialog) {
         AlertDialog(
             onDismissRequest = { showInboxDialog = false },
+            properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
-            title = { Text("Buzón de Mensajes", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    text = "Buzón de Mensajes",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
             text = {
                 Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    inboxMessages.forEach { msg ->
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = Slate800),
-                            border = BorderStroke(1.dp, Slate700)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = msg.title,
-                                        color = PureWhite,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(msg.timeLabel, color = BrandSkyTint, fontSize = 11.sp)
+                    if (inboxMessages.isEmpty()) {
+                        Text(
+                            text = "No tienes mensajes en tu buzón por el momento.",
+                            color = Slate400,
+                            fontSize = 13.sp
+                        )
+                    } else {
+                        inboxMessages.forEach { msg ->
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = Slate800),
+                                border = BorderStroke(1.dp, Slate700),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = msg.title,
+                                            color = PureWhite,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = msg.timeLabel,
+                                            color = BrandSkyTint,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(msg.body, color = Slate300, fontSize = 13.sp)
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(msg.body, color = Slate300, fontSize = 13.sp)
                             }
                         }
                     }
@@ -434,6 +544,7 @@ fun AccountTabContent(
     if (showIncentivesDialog) {
         AlertDialog(
             onDismissRequest = { showIncentivesDialog = false },
+            properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
             containerColor = Slate900,
             titleContentColor = PureWhite,
             textContentColor = Slate300,
@@ -454,54 +565,13 @@ fun AccountTabContent(
     }
 
     if (showRoleSwitcherDialog) {
-        AlertDialog(
-            onDismissRequest = { showRoleSwitcherDialog = false },
-            containerColor = Slate900,
-            titleContentColor = PureWhite,
-            textContentColor = Slate300,
-            title = { Text("Cambiar modo de uso", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UserRole.entries.forEach { role ->
-                        val active = role == session.role
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (active) BrandEmerald.copy(alpha = 0.2f) else Slate800
-                            ),
-                            border = BorderStroke(1.dp, if (active) BrandEmerald else Slate700),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showRoleSwitcherDialog = false
-                                    onSwitchRole(role)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = role.displayName,
-                                    color = PureWhite,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (active) {
-                                    Text("Activo", color = BrandEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
+        RoleSwitcherDialog(
+            currentRole = session.role,
+            onSelectRole = { selectedRole ->
+                showRoleSwitcherDialog = false
+                onSwitchRole(selectedRole)
             },
-            confirmButton = {
-                TextButton(onClick = { showRoleSwitcherDialog = false }) {
-                    Text("Cancelar", color = Slate400)
-                }
-            }
+            onDismiss = { showRoleSwitcherDialog = false }
         )
     }
 
@@ -511,7 +581,7 @@ fun AccountTabContent(
             .widthIn(max = 600.dp)
             .background(Brush.verticalGradient(colors = listOf(Slate950, Slate900)))
             .verticalScroll(rememberScrollState())
-            .padding(24.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         // Profile Hero Card
         Card(
@@ -520,19 +590,24 @@ fun AccountTabContent(
             border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.35f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 18.dp)
-                .clickable(onClick = onOpenProfile)
+                .padding(bottom = 16.dp)
+                .clickable {
+                    showInboxDialog = false
+                    showIncentivesDialog = false
+                    showRoleSwitcherDialog = false
+                    onOpenProfile()
+                }
                 .testTag("account_profile_header")
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(68.dp)
+                        .size(64.dp)
                         .clip(CircleShape)
                         .background(Slate700)
                         .border(2.dp, BrandEmerald, CircleShape),
@@ -555,14 +630,16 @@ fun AccountTabContent(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = session.effectiveDisplayName,
                         color = PureWhite,
-                        fontSize = 22.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                     val ratingText = if (passengerRating.ratingCount > 0) {
@@ -582,7 +659,10 @@ fun AccountTabContent(
                                 text = session.role.displayName,
                                 color = BrandSkyTint,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             Text(" · ", color = Slate400, fontSize = 12.sp)
                             Icon(
@@ -596,12 +676,15 @@ fun AccountTabContent(
                                 text = ratingText,
                                 color = PureWhite,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
 
+                Spacer(modifier = Modifier.width(6.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
                     contentDescription = "Ver perfil",
@@ -614,8 +697,8 @@ fun AccountTabContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AccountTileCard(
                 icon = Icons.Default.SupportAgent,
@@ -638,8 +721,8 @@ fun AccountTabContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AccountTileCard(
                 icon = Icons.Default.VerifiedUser,
@@ -866,48 +949,59 @@ private fun AccountTileCard(
         colors = CardDefaults.cardColors(containerColor = Slate800),
         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
         modifier = modifier
-            .height(82.dp)
+            .height(78.dp)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            BadgedBox(
-                badge = {
-                    if (badgeCount > 0) {
-                        Badge(containerColor = BrandEmerald, contentColor = PureWhite) {
-                            Text(badgeCount.toString())
+            val compactWidth = maxWidth < 168.dp
+            val iconBoxSize = if (compactWidth) 34.dp else 38.dp
+            val labelFontSize = if (compactWidth) 13.5.sp else 15.sp
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = if (compactWidth) 10.dp else 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BadgedBox(
+                    badge = {
+                        if (badgeCount > 0) {
+                            Badge(containerColor = BrandEmerald, contentColor = PureWhite) {
+                                Text(badgeCount.toString(), maxLines = 1, softWrap = false)
+                            }
                         }
                     }
-                }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accentColor.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = accentColor,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(iconBoxSize)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(accentColor.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = accentColor,
+                            modifier = Modifier.size(if (compactWidth) 18.dp else 20.dp)
+                        )
+                    }
                 }
+                Spacer(modifier = Modifier.width(if (compactWidth) 8.dp else 10.dp))
+                Text(
+                    text = label,
+                    color = PureWhite,
+                    fontSize = labelFontSize,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = label,
-                color = PureWhite,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.viakaab.ui.screens
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -74,10 +75,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,12 +89,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.viakaab.R
 import com.example.viakaab.data.CarrilloCommerceCatalog
@@ -131,15 +137,25 @@ fun MainContainerScreen(
     onOpenDriverProfile: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showScheduleDialog by rememberSaveable { mutableStateOf(false) }
+    val tabStateHolder = rememberSaveableStateHolder()
 
     val session by viewModel.session.collectAsStateWithLifecycle()
     val trips by viewModel.trips.collectAsStateWithLifecycle()
     val scheduledRides by viewModel.scheduledRides.collectAsStateWithLifecycle()
     val inboxMessages by viewModel.inboxMessages.collectAsStateWithLifecycle()
     val passengerRating by viewModel.passengerRating.collectAsStateWithLifecycle()
+    val actionState by viewModel.actionState.collectAsStateWithLifecycle()
     val unreadCount = inboxMessages.count { it.isUnread }
+
+    LaunchedEffect(actionState.message) {
+        actionState.message?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearMessage()
+        }
+    }
 
     if (showScheduleDialog) {
         ScheduleRideDialog(
@@ -171,7 +187,7 @@ fun MainContainerScreen(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Home, contentDescription = "Inicio") },
-                    label = { Text("Inicio") },
+                    label = { Text("Inicio", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     colors = navItemColors(),
                     modifier = Modifier.testTag("tab_home")
                 )
@@ -179,7 +195,7 @@ fun MainContainerScreen(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Default.GridView, contentDescription = "Opciones") },
-                    label = { Text("Opciones") },
+                    label = { Text("Opciones", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     colors = navItemColors(),
                     modifier = Modifier.testTag("tab_options")
                 )
@@ -187,7 +203,7 @@ fun MainContainerScreen(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.ReceiptLong, contentDescription = "Actividad") },
-                    label = { Text("Actividad") },
+                    label = { Text("Actividad", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     colors = navItemColors(),
                     modifier = Modifier.testTag("tab_activity")
                 )
@@ -199,7 +215,7 @@ fun MainContainerScreen(
                             badge = {
                                 if (unreadCount > 0) {
                                     Badge(containerColor = BrandEmerald, contentColor = PureWhite) {
-                                        Text(unreadCount.toString())
+                                        Text(unreadCount.toString(), maxLines = 1, softWrap = false)
                                     }
                                 }
                             }
@@ -207,7 +223,7 @@ fun MainContainerScreen(
                             Icon(Icons.Default.AccountCircle, contentDescription = "Cuenta")
                         }
                     },
-                    label = { Text("Cuenta") },
+                    label = { Text("Cuenta", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) },
                     colors = navItemColors(),
                     modifier = Modifier.testTag("tab_account")
                 )
@@ -222,48 +238,50 @@ fun MainContainerScreen(
                 .statusBarsPadding(),
             contentAlignment = Alignment.TopCenter
         ) {
-            when (selectedTab) {
-                0 -> HomeTabContent(
-                    scheduledCount = scheduledRides.size,
-                    onOpenPassengerMap = onOpenPassengerMap,
-                    onOpenQuickDestination = onOpenQuickDestination,
-                    onOpenEatsMarketplace = onOpenEatsMarketplace,
-                    onOpenSchedule = { showScheduleDialog = true }
-                )
-                1 -> ServicesTabContent(
-                    onOpenPassengerMap = onOpenPassengerMap,
-                    onOpenEatsMarketplace = onOpenEatsMarketplace,
-                    onOpenSchedule = { showScheduleDialog = true }
-                )
-                2 -> ActivityTabContent(
-                    trips = trips,
-                    scheduledRides = scheduledRides,
-                    onRepeatTrip = { mode -> onOpenPassengerMap(mode, "") },
-                    onCancelScheduled = viewModel::cancelScheduledRide,
-                    onRequestTrip = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
-                )
-                3 -> AccountTabContent(
-                    session = session,
-                    passengerRating = passengerRating,
-                    inboxMessages = inboxMessages,
-                    onMarkInboxRead = viewModel::markInboxRead,
-                    onOpenProfile = onOpenProfile,
-                    onOpenSupport = onOpenSupport,
-                    onOpenPaymentMethods = onOpenPaymentMethods,
-                    onOpenTerms = onOpenTerms,
-                    onOpenGeminiChat = onOpenGeminiChat,
-                    onOpenDriverProfile = onOpenDriverProfile,
-                    onSwitchRole = { newRole: UserRole ->
-                        viewModel.switchRole(newRole)
-                        if (newRole.isDriverRole) {
-                            onOpenDriverMap()
+            tabStateHolder.SaveableStateProvider(selectedTab) {
+                when (selectedTab) {
+                    0 -> HomeTabContent(
+                        scheduledCount = scheduledRides.size,
+                        onOpenPassengerMap = onOpenPassengerMap,
+                        onOpenQuickDestination = onOpenQuickDestination,
+                        onOpenEatsMarketplace = onOpenEatsMarketplace,
+                        onOpenSchedule = { showScheduleDialog = true }
+                    )
+                    1 -> ServicesTabContent(
+                        onOpenPassengerMap = onOpenPassengerMap,
+                        onOpenEatsMarketplace = onOpenEatsMarketplace,
+                        onOpenSchedule = { showScheduleDialog = true }
+                    )
+                    2 -> ActivityTabContent(
+                        trips = trips,
+                        scheduledRides = scheduledRides,
+                        onRepeatTrip = { mode -> onOpenPassengerMap(mode, "") },
+                        onCancelScheduled = viewModel::cancelScheduledRide,
+                        onRequestTrip = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
+                    )
+                    3 -> AccountTabContent(
+                        session = session,
+                        passengerRating = passengerRating,
+                        inboxMessages = inboxMessages,
+                        onMarkInboxRead = viewModel::markInboxRead,
+                        onOpenProfile = onOpenProfile,
+                        onOpenSupport = onOpenSupport,
+                        onOpenPaymentMethods = onOpenPaymentMethods,
+                        onOpenTerms = onOpenTerms,
+                        onOpenGeminiChat = onOpenGeminiChat,
+                        onOpenDriverProfile = onOpenDriverProfile,
+                        onSwitchRole = { newRole: UserRole ->
+                            viewModel.switchRole(newRole)
+                            if (newRole.isDriverRole) {
+                                onOpenDriverMap()
+                            }
+                        },
+                        onLogout = {
+                            viewModel.logout()
+                            onLogout()
                         }
-                    },
-                    onLogout = {
-                        viewModel.logout()
-                        onLogout()
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -987,21 +1005,23 @@ private fun ServicesTabContent(
                 Brush.verticalGradient(colors = listOf(Slate950, Slate900))
             )
             .verticalScroll(rememberScrollState())
-            .padding(24.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp)
     ) {
         Text(
             text = "Opciones",
             color = PureWhite,
-            fontSize = 32.sp,
+            fontSize = 26.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(bottom = 6.dp)
         )
         Text(
             text = "Elige el servicio ideal para ti hoy",
             color = Slate400,
-            fontSize = 16.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = 22.dp)
+            modifier = Modifier.padding(bottom = 20.dp)
         )
 
         Row(
@@ -1138,13 +1158,13 @@ private fun ServiceOptionCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
                     .background(accentColor.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center
@@ -1153,16 +1173,18 @@ private fun ServiceOptionCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = accentColor,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = title,
                 color = PureWhite,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1195,6 +1217,7 @@ private fun ScheduleRideDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
         containerColor = Slate900,
         titleContentColor = PureWhite,
         textContentColor = Slate300,

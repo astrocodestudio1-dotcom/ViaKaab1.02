@@ -17,10 +17,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -39,6 +43,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Emergency
@@ -101,6 +106,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +116,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.viakaab.model.DriverFeedFilter
@@ -117,6 +124,7 @@ import com.example.viakaab.model.DriverRequestCategory
 import com.example.viakaab.model.DriverRideRequest
 import com.example.viakaab.model.DriverTripStage
 import com.example.viakaab.model.UserRole
+import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.ui.components.SafetyAndSosDialog
 import com.example.viakaab.ui.components.ViaKaabInteractiveMap
 import com.example.viakaab.ui.theme.BrandBlue
@@ -242,6 +250,7 @@ fun DriverMapScreen(
     LaunchedEffect(
         showAcceptDialog,
         showCounterDialog,
+        showSosDialog,
         showQuickRoleDialog,
         showPickupCodeDialog,
         showDeliveryCodeDialog
@@ -249,10 +258,17 @@ fun DriverMapScreen(
         mapViewModel.setDriverAutoRefreshPaused(
             showAcceptDialog ||
                 showCounterDialog ||
+                showSosDialog ||
                 showQuickRoleDialog ||
                 showPickupCodeDialog ||
                 showDeliveryCodeDialog
         )
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            mapViewModel.setDriverAutoRefreshPaused(false)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -291,59 +307,13 @@ fun DriverMapScreen(
     }
 
     if (showQuickRoleDialog) {
-        AlertDialog(
-            onDismissRequest = { showQuickRoleDialog = false },
-            containerColor = Slate900,
-            titleContentColor = PureWhite,
-            textContentColor = Slate300,
-            title = { Text("Cambiar perfil operativo", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Elige cómo quieres operar ahora mismo:",
-                        color = Slate400,
-                        fontSize = 13.sp
-                    )
-                    UserRole.entries.forEach { role ->
-                        val active = role == session.role
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (active) BrandEmerald.copy(alpha = 0.2f) else Slate800
-                            ),
-                            border = BorderStroke(1.dp, if (active) BrandEmerald else Slate700),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showQuickRoleDialog = false
-                                    onSwitchRole(role)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = role.displayName,
-                                    color = PureWhite,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (active) {
-                                    Text("Activo", color = BrandEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
+        RoleSwitcherDialog(
+            currentRole = session.role,
+            onSelectRole = { role ->
+                showQuickRoleDialog = false
+                onSwitchRole(role)
             },
-            confirmButton = {
-                TextButton(onClick = { showQuickRoleDialog = false }) {
-                    Text("Cerrar", color = BrandSkyTint)
-                }
-            }
+            onDismiss = { showQuickRoleDialog = false }
         )
     }
 
@@ -736,7 +706,14 @@ fun DriverMapScreen(
             driverState.displayedRoutePoints.ifEmpty { driverState.previewRoutePoints }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val availableHeight = maxHeight
+        val maxFloatingCardHeight = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) {
+            (availableHeight - 300.dp).coerceIn(210.dp, 360.dp)
+        } else {
+            (availableHeight - 236.dp).coerceIn(220.dp, 408.dp)
+        }
+
         ViaKaabInteractiveMap(
             pickupLatLng = LatLng(req.startLat, req.startLng),
             pickupTitle = if (req.isDeliveryOrCommerce) {
@@ -769,8 +746,8 @@ fun DriverMapScreen(
             } else {
                 null
             },
-            topOverlayReserveDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 216.dp else 128.dp,
-            bottomOverlayReserveDp = if (isFloatingMinimized) 150.dp else 330.dp,
+            topOverlayReserveDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 224.dp else 132.dp,
+            bottomOverlayReserveDp = if (isFloatingMinimized) 154.dp else 350.dp,
             showTopStatusPill = false,
             recenterTrigger = recenterTrigger,
             onGoogleMapReady = { googleMapRef = it },
@@ -788,7 +765,7 @@ fun DriverMapScreen(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -804,21 +781,26 @@ fun DriverMapScreen(
 
                 Column(
                     modifier = Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
                         .background(Slate900.copy(alpha = 0.92f))
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = "$${driverState.earningsTodayMxn} MXN",
                         color = BrandEmerald,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${driverState.completedTripsToday} completados hoy",
                         color = Slate400,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -833,7 +815,9 @@ fun DriverMapScreen(
                         text = if (driverState.isOnline) "En línea" else "Offline",
                         color = PureWhite,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Switch(
@@ -848,7 +832,7 @@ fun DriverMapScreen(
             // Secondary status row: Active role switcher on left + Online units badge on right (zero overlap)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -856,11 +840,12 @@ fun DriverMapScreen(
                     color = Slate900.copy(alpha = 0.92f),
                     border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.5f)),
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clickable { showQuickRoleDialog = true }
                         .testTag("driver_role_switcher_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -878,7 +863,9 @@ fun DriverMapScreen(
                             color = PureWhite,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
@@ -889,6 +876,8 @@ fun DriverMapScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.weight(1f))
 
                 val unitsCount = onlineUnits.size
                 val unitsText = when (unitsCount) {
@@ -904,7 +893,7 @@ fun DriverMapScreen(
                     )
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -913,13 +902,14 @@ fun DriverMapScreen(
                                 .clip(CircleShape)
                                 .background(if (unitsCount > 0) BrandEmerald else Slate400)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = unitsText,
                             color = if (unitsCount > 0) PureWhite else Slate300,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1033,7 +1023,7 @@ fun DriverMapScreen(
                             shadowElevation = 16.dp,
                             border = BorderStroke(1.5.dp, activeAccent.copy(alpha = 0.8f)),
                             modifier = Modifier
-                                .widthIn(max = 236.dp)
+                                .widthIn(max = 246.dp)
                                 .offset {
                                     IntOffset(
                                         x = floatBubbleOffsetX.roundToInt(),
@@ -1041,10 +1031,27 @@ fun DriverMapScreen(
                                     )
                                 }
                                 .pointerInput(Unit) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        floatBubbleOffsetX = (floatBubbleOffsetX + dragAmount.x).coerceIn(-120f, 12f)
-                                        floatBubbleOffsetY = (floatBubbleOffsetY + dragAmount.y).coerceIn(-480f, 0f)
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        var dragging = false
+                                        var totalDx = 0f
+                                        var totalDy = 0f
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) break
+                                            val delta = change.positionChange()
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            if (!dragging && hypot(totalDx, totalDy) > viewConfiguration.touchSlop) {
+                                                dragging = true
+                                            }
+                                            if (dragging) {
+                                                change.consume()
+                                                floatBubbleOffsetX = (floatBubbleOffsetX + delta.x).coerceIn(-110f, 12f)
+                                                floatBubbleOffsetY = (floatBubbleOffsetY + delta.y).coerceIn(-280f, 0f)
+                                            }
+                                        }
                                     }
                                 }
                                 .clickable {
@@ -1096,7 +1103,8 @@ fun DriverMapScreen(
                                         },
                                         color = BrandSkyTint,
                                         fontSize = 10.sp,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -1132,7 +1140,7 @@ fun DriverMapScreen(
                         ) {
                             Icon(Icons.Default.Emergency, contentDescription = "SOS Policía", modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("SOS", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                         }
 
                         IconButton(
@@ -1146,7 +1154,7 @@ fun DriverMapScreen(
                         }
                     }
 
-                    // Elevated floating window card over the map (draggable vertically + PiP + minimize)
+                    // Elevated floating window card over the map (height-bounded so SOS never hits top bar)
                     Surface(
                         shape = RoundedCornerShape(26.dp),
                         color = Slate900.copy(alpha = 0.96f),
@@ -1165,6 +1173,8 @@ fun DriverMapScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(max = maxFloatingCardHeight)
+                                .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Box(
@@ -1176,15 +1186,26 @@ fun DriverMapScreen(
                                     .clip(CircleShape)
                                     .background(Slate700)
                             )
-                            // Drag handle & floating window controls
+                            // Drag handle (swipe down to minimize, bounded >= 0 so top bar is never overlapped)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .pointerInput(Unit) {
-                                        detectDragGestures { change, dragAmount ->
+                                        detectDragGestures(
+                                            onDragEnd = {
+                                                if (floatCardOffsetY > 70f) {
+                                                    floatBubbleOffsetX = 0f
+                                                    floatBubbleOffsetY = 0f
+                                                    isFloatingMinimized = true
+                                                }
+                                                floatCardOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                floatCardOffsetY = 0f
+                                            }
+                                        ) { change, dragAmount ->
                                             change.consume()
-                                            floatCardOffsetY = (floatCardOffsetY + dragAmount.y)
-                                                .coerceIn(-260f, 30f)
+                                            floatCardOffsetY = (floatCardOffsetY + dragAmount.y).coerceIn(0f, 120f)
                                         }
                                     }
                                     .padding(bottom = 6.dp),
@@ -1397,24 +1418,26 @@ fun DriverMapScreen(
                                 }
 
                                 Card(
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(18.dp),
                                     colors = CardDefaults.cardColors(containerColor = Slate800),
-                                    border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.5f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp)) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(bottom = 6.dp),
+                                                .padding(bottom = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = activeAccent.copy(alpha = 0.18f)
+                                                color = activeAccent.copy(alpha = 0.18f),
+                                                modifier = Modifier.weight(1f, fill = false)
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Icon(
@@ -1423,49 +1446,107 @@ fun DriverMapScreen(
                                                         tint = activeAccent,
                                                         modifier = Modifier.size(13.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Spacer(modifier = Modifier.width(5.dp))
                                                     Text(
                                                         text = req.requestCategory.label,
                                                         color = activeAccent,
                                                         fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
                                             Spacer(modifier = Modifier.weight(1f))
-                                            Text(
-                                                text = "$${req.fareMxn} MXN",
-                                                color = BrandEmerald,
-                                                fontSize = 19.sp,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = BrandEmerald.copy(alpha = 0.16f),
+                                                border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.45f))
+                                            ) {
+                                                Text(
+                                                    text = "$${req.fareMxn} MXN",
+                                                    color = BrandEmerald,
+                                                    fontSize = 17.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
 
+                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .padding(top = 6.dp)
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(BrandEmerald)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = req.origin,
+                                                    color = PureWhite,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.Top
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Flag,
+                                                    contentDescription = null,
+                                                    tint = BrandRed,
+                                                    modifier = Modifier
+                                                        .padding(top = 2.dp)
+                                                        .size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = req.destination,
+                                                    color = BrandSkyTint,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(6.dp))
                                         Text(
-                                            text = "${req.origin} ➔ ${req.destination}",
-                                            color = PureWhite,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Spacer(modifier = Modifier.height(3.dp))
-                                        Text(
-                                            text = "${req.passengerName} (${req.passengerRatingLabel}) · ${req.serviceTypeLabel} · ${req.distanceKm}",
-                                            color = BrandSkyTint,
-                                            fontSize = 12.sp
+                                            text = "${req.passengerName} (${req.passengerRatingLabel}) · ${req.distanceKm} · ${req.serviceTypeLabel}",
+                                            color = Slate300,
+                                            fontSize = 12.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
 
                                         if (req.orderDetails.isNotBlank()) {
-                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Spacer(modifier = Modifier.height(8.dp))
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = Slate900.copy(alpha = 0.7f),
+                                                color = Slate900.copy(alpha = 0.85f),
+                                                border = BorderStroke(1.dp, Slate700.copy(alpha = 0.7f)),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
                                                     text = "Pedido: ${req.orderDetails}",
-                                                    color = Slate300,
+                                                    color = PureWhite.copy(alpha = 0.9f),
                                                     fontSize = 12.sp,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                                 )
                                             }
                                         }
@@ -1474,63 +1555,75 @@ fun DriverMapScreen(
 
                                         when (driverState.tripStage) {
                                             DriverTripStage.OFFER_AVAILABLE -> {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     Button(
                                                         onClick = { showAcceptDialog = true },
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = BrandEmerald,
                                                             contentColor = PureWhite
                                                         ),
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                                         shape = RoundedCornerShape(12.dp),
                                                         modifier = Modifier
-                                                            .weight(1.15f)
+                                                            .fillMaxWidth()
                                                             .height(48.dp)
                                                             .testTag("driver_accept_trip_button")
                                                     ) {
                                                         Text(
-                                                            text = "Aceptar $${req.fareMxn}",
+                                                            text = if (req.isDeliveryOrCommerce) {
+                                                                "Aceptar pedido · $${req.fareMxn} MXN"
+                                                            } else {
+                                                                "Aceptar viaje · $${req.fareMxn} MXN"
+                                                            },
                                                             fontWeight = FontWeight.Bold,
-                                                            fontSize = 13.sp,
+                                                            fontSize = 14.sp,
                                                             maxLines = 1,
-                                                            softWrap = false
+                                                            overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
 
-                                                    OutlinedButton(
-                                                        onClick = { showCounterDialog = true },
-                                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier
-                                                            .weight(0.95f)
-                                                            .height(48.dp)
-                                                            .testTag("driver_counter_offer_button")
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
-                                                        Text(
-                                                            text = "Ofertar",
-                                                            color = PureWhite,
-                                                            fontSize = 13.sp,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
-                                                    }
+                                                        OutlinedButton(
+                                                            onClick = { showCounterDialog = true },
+                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .height(48.dp)
+                                                                .testTag("driver_counter_offer_button")
+                                                        ) {
+                                                            Text(
+                                                                text = "Ofertar",
+                                                                color = PureWhite,
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
 
-                                                    OutlinedButton(
-                                                        onClick = mapViewModel::skipDriverRequest,
-                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                        shape = RoundedCornerShape(12.dp),
-                                                        modifier = Modifier.height(48.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "Omitir",
-                                                            color = Slate400,
-                                                            fontSize = 12.sp,
-                                                            maxLines = 1,
-                                                            softWrap = false
-                                                        )
+                                                        OutlinedButton(
+                                                            onClick = mapViewModel::skipDriverRequest,
+                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .height(48.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "Omitir",
+                                                                color = Slate300,
+                                                                fontSize = 13.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1577,7 +1670,9 @@ fun DriverMapScreen(
                                                         } else {
                                                             "Pasajero a Bordo · Iniciar Viaje"
                                                         },
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -1624,7 +1719,9 @@ fun DriverMapScreen(
                                                         } else {
                                                             "Finalizar Viaje y Cobrar $${req.fareMxn} MXN"
                                                         },
-                                                        fontWeight = FontWeight.Bold
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }

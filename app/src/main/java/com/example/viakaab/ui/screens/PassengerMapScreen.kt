@@ -18,10 +18,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -88,6 +91,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -124,6 +128,7 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.model.LatLng
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 @SuppressLint("MissingPermission")
@@ -165,6 +170,10 @@ fun PassengerMapScreen(
     }
 
     LaunchedEffect(initialMode, initialAssistanceNote, initialDestinationQuery) {
+        isFloatingMinimized = false
+        floatCardOffsetY = 0f
+        floatBubbleOffsetX = 0f
+        floatBubbleOffsetY = 0f
         mapViewModel.applyEntryContext(initialMode, initialAssistanceNote, initialDestinationQuery)
     }
 
@@ -364,11 +373,13 @@ fun PassengerMapScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .imePadding()
     ) {
+        val maxFloatingWindowHeight = (maxHeight - 196.dp).coerceIn(250.dp, 468.dp)
+
         ViaKaabInteractiveMap(
             pickupLatLng = liveTrip?.let { LatLng(it.pickupLat, it.pickupLng) } ?: uiState.effectivePickupLatLng,
             pickupTitle = if (liveTrip != null) {
@@ -392,13 +403,13 @@ fun PassengerMapScreen(
             driverLabel = liveTrip?.driverName ?: "Unidad ViaKaab",
             isSearchingDrivers = liveTrip?.phase == LiveTripPhase.SEARCHING,
             etaMinutes = liveTrip?.etaMinutes,
-            topOverlayReserveDp = 120.dp,
+            topOverlayReserveDp = 110.dp,
             bottomOverlayReserveDp = when {
                 isFloatingMinimized -> 132.dp
                 liveTrip != null && uiState.isLiveTripPanelExpanded -> 340.dp
                 else -> 430.dp
             },
-            badgeTopPaddingDp = 82.dp,
+            showTopStatusPill = false,
             recenterTrigger = recenterTrigger,
             onMapTap = mapViewModel::onMapTapped,
             onGoogleMapReady = { googleMapRef = it },
@@ -551,7 +562,7 @@ fun PassengerMapScreen(
                             shadowElevation = 16.dp,
                             border = BorderStroke(1.5.dp, floatingAccent.copy(alpha = 0.85f)),
                             modifier = Modifier
-                                .widthIn(max = 264.dp)
+                                .widthIn(max = 276.dp)
                                 .offset {
                                     IntOffset(
                                         x = floatBubbleOffsetX.roundToInt(),
@@ -559,15 +570,33 @@ fun PassengerMapScreen(
                                     )
                                 }
                                 .pointerInput(Unit) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        floatBubbleOffsetX = (floatBubbleOffsetX + dragAmount.x).coerceIn(-120f, 12f)
-                                        floatBubbleOffsetY = (floatBubbleOffsetY + dragAmount.y).coerceIn(-480f, 0f)
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        var dragging = false
+                                        var totalDx = 0f
+                                        var totalDy = 0f
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!change.pressed) break
+                                            val delta = change.positionChange()
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            if (!dragging && hypot(totalDx, totalDy) > viewConfiguration.touchSlop) {
+                                                dragging = true
+                                            }
+                                            if (dragging) {
+                                                change.consume()
+                                                floatBubbleOffsetX = (floatBubbleOffsetX + delta.x).coerceIn(-120f, 12f)
+                                                floatBubbleOffsetY = (floatBubbleOffsetY + delta.y).coerceIn(-280f, 0f)
+                                            }
+                                        }
                                     }
                                 }
                                 .clickable {
                                     floatBubbleOffsetX = 0f
                                     floatBubbleOffsetY = 0f
+                                    floatCardOffsetY = 0f
                                     isFloatingMinimized = false
                                 }
                                 .testTag("passenger_floating_bubble")
@@ -644,12 +673,19 @@ fun PassengerMapScreen(
                                 ),
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
+                                    .weight(1f, fill = false)
                                     .height(48.dp)
                                     .testTag("reopen_live_trip_button")
                             ) {
                                 Icon(Icons.Default.DirectionsCar, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Ver viaje en tiempo real", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Ver viaje en tiempo real",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         } else {
                             Spacer(modifier = Modifier.width(1.dp))
@@ -671,7 +707,7 @@ fun PassengerMapScreen(
                         }
                     }
 
-                    // Elevated Floating Window Card over the map (draggable vertically + PiP + minimize)
+                    // Elevated Floating Window Card over the map (height-bounded + swipe down to minimize)
                     Surface(
                         shape = RoundedCornerShape(26.dp),
                         color = Slate900.copy(alpha = 0.96f),
@@ -687,7 +723,7 @@ fun PassengerMapScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 468.dp)
+                                .heightIn(max = maxFloatingWindowHeight)
                                 .verticalScroll(rememberScrollState())
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) {
@@ -701,15 +737,26 @@ fun PassengerMapScreen(
                                     .background(Slate700)
                             )
 
-                            // Drag handle + PiP + Minimize controls
+                            // Drag handle (swipe down to minimize, bounded >= 0 so top bar is never overlapped)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .pointerInput(Unit) {
-                                        detectDragGestures { change, dragAmount ->
+                                        detectDragGestures(
+                                            onDragEnd = {
+                                                if (floatCardOffsetY > 70f) {
+                                                    floatBubbleOffsetX = 0f
+                                                    floatBubbleOffsetY = 0f
+                                                    isFloatingMinimized = true
+                                                }
+                                                floatCardOffsetY = 0f
+                                            },
+                                            onDragCancel = {
+                                                floatCardOffsetY = 0f
+                                            }
+                                        ) { change, dragAmount ->
                                             change.consume()
-                                            floatCardOffsetY = (floatCardOffsetY + dragAmount.y)
-                                                .coerceIn(-240f, 30f)
+                                            floatCardOffsetY = (floatCardOffsetY + dragAmount.y).coerceIn(0f, 120f)
                                         }
                                     }
                                     .padding(bottom = 4.dp),
@@ -735,6 +782,34 @@ fun PassengerMapScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                val unitsCount = onlineUnits.size
+                                val unitsBadgeText = when {
+                                    liveTrip?.phase == LiveTripPhase.SEARCHING -> "Buscando..."
+                                    unitsCount == 1 -> "1 en línea"
+                                    else -> "$unitsCount en línea"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = Slate800,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (unitsCount > 0 || liveTrip?.phase == LiveTripPhase.SEARCHING) {
+                                            BrandEmerald.copy(alpha = 0.5f)
+                                        } else {
+                                            Slate700
+                                        }
+                                    )
+                                ) {
+                                    Text(
+                                        text = unitsBadgeText,
+                                        color = if (unitsCount > 0) BrandEmerald else Slate300,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         if (!onEnterFloatingPip()) {
@@ -923,7 +998,14 @@ fun PassengerMapScreen(
                     OutlinedTextField(
                         value = uiState.pickupText,
                         onValueChange = mapViewModel::updatePickup,
-                        label = { Text(pickupHint, fontSize = 12.sp) },
+                        label = {
+                            Text(
+                                text = pickupHint,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         trailingIcon = {
                             IconButton(
                                 onClick = {
@@ -954,7 +1036,14 @@ fun PassengerMapScreen(
                     OutlinedTextField(
                         value = uiState.destinationText,
                         onValueChange = mapViewModel::updateDestination,
-                        label = { Text(destHint, fontSize = 12.sp) },
+                        label = {
+                            Text(
+                                text = destHint,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         singleLine = true,
                         colors = darkMapFieldColors(BrandRed),
                         shape = RoundedCornerShape(16.dp),
@@ -968,7 +1057,14 @@ fun PassengerMapScreen(
                         OutlinedTextField(
                             value = uiState.seatsText,
                             onValueChange = mapViewModel::updateSeats,
-                            label = { Text("👥 Número de pasajeros / asientos (ej. 2)", fontSize = 12.sp) },
+                            label = {
+                                Text(
+                                    text = "Número de pasajeros / asientos (ej. 2)",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             colors = darkMapFieldColors(BrandBlue),
@@ -983,7 +1079,14 @@ fun PassengerMapScreen(
                         OutlinedTextField(
                             value = uiState.packageDetailsText,
                             onValueChange = mapViewModel::updatePackageDetails,
-                            label = { Text("📦 ¿Qué envías? (ej. Documentos, Comida)", fontSize = 12.sp) },
+                            label = {
+                                Text(
+                                    text = "¿Qué envías? (ej. Documentos, Comida)",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             singleLine = true,
                             colors = darkMapFieldColors(BrandBlue),
                             shape = RoundedCornerShape(16.dp),
@@ -994,7 +1097,14 @@ fun PassengerMapScreen(
                         OutlinedTextField(
                             value = uiState.recipientText,
                             onValueChange = mapViewModel::updateRecipient,
-                            label = { Text("📞 Nombre y teléfono de quien recibe", fontSize = 12.sp) },
+                            label = {
+                                Text(
+                                    text = "Nombre y teléfono de quien recibe",
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             singleLine = true,
                             colors = darkMapFieldColors(BrandBlue),
                             shape = RoundedCornerShape(16.dp),
@@ -1010,23 +1120,28 @@ fun PassengerMapScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = "${"%.1f".format(dist)} km · Tarifa sugerida: $$suggested MXN",
                                 color = BrandSkyTint,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = "Usar $$suggested",
                                 color = BrandEmerald,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier
                                     .clickable { mapViewModel.updateFareOffer(suggested.toString()) }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -1040,7 +1155,14 @@ fun PassengerMapScreen(
                     OutlinedTextField(
                         value = uiState.fareOfferText,
                         onValueChange = mapViewModel::updateFareOffer,
-                        label = { Text(fareLabel, fontSize = 12.sp) },
+                        label = {
+                            Text(
+                                text = fareLabel,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Payments,
@@ -1097,7 +1219,13 @@ fun PassengerMapScreen(
                             .height(52.dp)
                             .testTag("request_trip_button")
                     ) {
-                        Text(buttonLabel, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = buttonLabel,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                             }
                         }

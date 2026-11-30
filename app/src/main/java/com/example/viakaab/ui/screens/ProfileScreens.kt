@@ -69,11 +69,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.viakaab.model.UserRole
+import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandGold
@@ -182,54 +184,13 @@ fun ProfileScreen(
     }
 
     if (showRoleDialog) {
-        AlertDialog(
-            onDismissRequest = { showRoleDialog = false },
-            containerColor = Slate900,
-            titleContentColor = PureWhite,
-            textContentColor = Slate300,
-            title = { Text("Seleccionar modo de uso", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UserRole.entries.forEach { role ->
-                        val active = role == session.role
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (active) BrandEmerald.copy(alpha = 0.2f) else Slate800
-                            ),
-                            border = BorderStroke(1.dp, if (active) BrandEmerald else Slate700),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showRoleDialog = false
-                                    onSwitchRole(role)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = role.displayName,
-                                    color = PureWhite,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (active) {
-                                    Text("Activo", color = BrandEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
+        RoleSwitcherDialog(
+            currentRole = session.role,
+            onSelectRole = { role ->
+                showRoleDialog = false
+                onSwitchRole(role)
             },
-            confirmButton = {
-                TextButton(onClick = { showRoleDialog = false }) {
-                    Text("Cancelar", color = Slate400)
-                }
-            }
+            onDismiss = { showRoleDialog = false }
         )
     }
 
@@ -311,7 +272,9 @@ fun ProfileScreen(
                         text = session.effectiveDisplayName,
                         color = PureWhite,
                         fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     val ratingText = if (passengerRating.ratingCount > 0) {
@@ -342,14 +305,18 @@ fun ProfileScreen(
                                 text = ratingText,
                                 color = PureWhite,
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                         Text(
                             text = "${session.role.displayName} · ${trips.size} viajes",
                             color = Slate300,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -597,8 +564,21 @@ private fun ProfileMenuActionCard(
             }
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, color = Slate400, fontSize = 12.sp)
+                Text(
+                    text = title,
+                    color = PureWhite,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = Slate400,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

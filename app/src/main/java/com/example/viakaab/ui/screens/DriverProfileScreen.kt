@@ -64,10 +64,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.viakaab.model.UserRole
+import com.example.viakaab.ui.components.RoleSwitcherDialog
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandRed
 import com.example.viakaab.ui.theme.BrandSky
@@ -164,54 +166,13 @@ fun DriverProfileScreen(
     }
 
     if (showRoleDialog) {
-        AlertDialog(
-            onDismissRequest = { showRoleDialog = false },
-            containerColor = Slate900,
-            titleContentColor = PureWhite,
-            textContentColor = Slate300,
-            title = { Text("Cambiar modo de uso", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UserRole.entries.forEach { role ->
-                        val active = role == session.role
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (active) BrandEmerald.copy(alpha = 0.2f) else Slate800
-                            ),
-                            border = BorderStroke(1.dp, if (active) BrandEmerald else Slate700),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showRoleDialog = false
-                                    onSwitchRole(role)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = role.displayName,
-                                    color = PureWhite,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (active) {
-                                    Text("Activo", color = BrandEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
+        RoleSwitcherDialog(
+            currentRole = session.role,
+            onSelectRole = { role ->
+                showRoleDialog = false
+                onSwitchRole(role)
             },
-            confirmButton = {
-                TextButton(onClick = { showRoleDialog = false }) {
-                    Text("Cancelar", color = Slate400)
-                }
-            }
+            onDismiss = { showRoleDialog = false }
         )
     }
 
@@ -251,7 +212,10 @@ fun DriverProfileScreen(
                     text = "Panel de $roleDisplay",
                     color = PureWhite,
                     fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -370,7 +334,12 @@ fun DriverProfileScreen(
                     ) {
                         Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Ir al Mapa a Recibir Solicitudes", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Ir al Mapa a Recibir Solicitudes",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedButton(
@@ -381,7 +350,12 @@ fun DriverProfileScreen(
                             .fillMaxWidth()
                             .height(48.dp)
                     ) {
-                        Text("Editar Perfil Personal (Nombre, Foto, Teléfono)", color = PureWhite)
+                        Text(
+                            text = "Editar Perfil Personal",
+                            color = PureWhite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -579,7 +553,13 @@ fun DriverProfileScreen(
                     .padding(bottom = 6.dp)
                     .testTag("driver_switch_role_button")
             ) {
-                Text("Cambiar modo (Pasajero / Conductor / Repartidor)", color = PureWhite)
+                Text(
+                    text = "Cambiar perfil operativo",
+                    color = PureWhite,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Text(

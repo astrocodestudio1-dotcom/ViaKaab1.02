@@ -288,10 +288,29 @@ class MapViewModel(
     private var pickupGeocodeJob: Job? = null
     private var driverRouteJob: Job? = null
     private var passengerRouteJob: Job? = null
+    private var lastRoleSeen: UserRole? = null
+    private var lastPassengerRouteOrigin: LatLng? = null
 
     init {
         viewModelScope.launch {
-            sessionRepository.session.collect {
+            sessionRepository.session.collect { currentSession ->
+                val prevRole = lastRoleSeen
+                lastRoleSeen = currentSession.role
+                if (prevRole != null && prevRole != currentSession.role) {
+                    _driverState.update { dState ->
+                        if (dState.tripStage == DriverTripStage.OFFER_AVAILABLE) {
+                            val firstVisible = dState.visibleRequestsFor(currentSession.role).firstOrNull()
+                            dState.copy(
+                                selectedRequestId = firstVisible?.id.orEmpty(),
+                                currentRequestIndex = 0,
+                                previewRoutePoints = emptyList(),
+                                autoCycleSecondsLeft = dState.autoCycleTotalSeconds
+                            )
+                        } else {
+                            dState
+                        }
+                    }
+                }
                 refreshOnlineUnits()
                 refreshDriverPreviewRoute()
             }
@@ -360,7 +379,8 @@ class MapViewModel(
             it.copy(
                 pickupText = value,
                 isUsingRealTimeLocation = false,
-                customPickupLatLng = if (value.trim().isEmpty()) null else it.customPickupLatLng
+                customPickupLatLng = if (value.trim().isEmpty()) null else it.customPickupLatLng,
+                streetRoutePoints = emptyList()
             )
         }
         val trimmed = value.trim()
@@ -402,6 +422,7 @@ class MapViewModel(
                 pickupText = "Ubicación actual en tiempo real (GPS)",
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
+                streetRoutePoints = emptyList(),
                 toastMessage = "Recogida vinculada a tu ubicación GPS en tiempo real"
             )
         }
@@ -419,7 +440,12 @@ class MapViewModel(
     }
 
     fun updateDestination(value: String) {
-        _passengerState.update { it.copy(destinationText = value) }
+        _passengerState.update {
+            it.copy(
+                destinationText = value,
+                streetRoutePoints = emptyList()
+            )
+        }
         geocodeJob?.cancel()
         val trimmed = value.trim()
         if (trimmed.length >= 3) {
@@ -466,7 +492,8 @@ class MapViewModel(
                 destinationMarkerTitle = "Destino: ${landmark.label}",
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
-                fareOfferText = suggested.toString()
+                fareOfferText = suggested.toString(),
+                streetRoutePoints = emptyList()
             )
         }
         refreshPassengerStreetRoute(origin, landmark.latLng)
@@ -485,12 +512,14 @@ class MapViewModel(
     }
 
     fun updateFareOffer(value: String) {
-        _passengerState.update { it.copy(fareOfferText = value) }
+        val sanitized = value.filter { it.isDigit() }.take(5)
+        _passengerState.update { it.copy(fareOfferText = sanitized) }
     }
 
     fun onUserLocationResolved(lat: Double, lng: Double) {
         val latLng = LatLng(lat, lng)
         val timeNow = SimpleDateFormat("HH:mm:ss", Locale.forLanguageTag("es-MX")).format(Date())
+        var destToRefresh: LatLng? = null
         _passengerState.update { state ->
             val origin = if (!state.isUsingRealTimeLocation && state.customPickupLatLng != null) {
                 state.customPickupLatLng
@@ -498,6 +527,15 @@ class MapViewModel(
                 latLng
             }
             val dist = state.destinationLatLng?.let { mapsRepository.calculateDistanceKm(origin, it) }
+            if (state.isUsingRealTimeLocation && state.destinationLatLng != null) {
+                val prevOrigin = lastPassengerRouteOrigin
+                if (prevOrigin == null ||
+                    mapsRepository.calculateDistanceMeters(prevOrigin, latLng) > 25.0 ||
+                    state.streetRoutePoints.isEmpty()
+                ) {
+                    destToRefresh = state.destinationLatLng
+                }
+            }
             val updatedLive = state.activeLiveTrip?.let { trip ->
                 val remainingKm = mapsRepository.calculateDistanceKm(
                     latLng,
@@ -522,6 +560,9 @@ class MapViewModel(
                 suggestedFareMxn = dist?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) },
                 activeLiveTrip = updatedLive
             )
+        }
+        destToRefresh?.let { dest ->
+            refreshPassengerStreetRoute(latLng, dest)
         }
         refreshOnlineUnits()
         if (_passengerState.value.isUsingRealTimeLocation) {
@@ -707,7 +748,8 @@ class MapViewModel(
                 destinationMarkerTitle = "Punto de referencia seleccionado",
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
-                fareOfferText = it.fareOfferText.ifBlank { suggested.toString() }
+                fareOfferText = it.fareOfferText.ifBlank { suggested.toString() },
+                streetRoutePoints = emptyList()
             )
         }
         refreshPassengerStreetRoute(origin, latLng)
@@ -1430,18 +1472,37 @@ class MapViewModel(
         fetchDriverPreviewRoute(LatLng(req.startLat, req.startLng), LatLng(req.endLat, req.endLng))
     }
 
+    private fun anchorRouteEndpoints(
+        points: List<LatLng>,
+        origin: LatLng,
+        destination: LatLng
+    ): List<LatLng> {
+        if (points.isEmpty()) return listOf(origin, destination)
+        val anchored = points.toMutableList()
+        if (mapsRepository.calculateDistanceMeters(anchored.first(), origin) > 6.0) {
+            anchored.add(0, origin)
+        }
+        if (mapsRepository.calculateDistanceMeters(anchored.last(), destination) > 6.0) {
+            anchored.add(destination)
+        }
+        return anchored
+    }
+
     private fun fetchDriverPreviewRoute(origin: LatLng, destination: LatLng) {
         viewModelScope.launch {
             val route = mapsRepository.fetchStreetRoute(origin, destination)
-            _driverState.update { it.copy(previewRoutePoints = route.points) }
+            val anchored = anchorRouteEndpoints(route.points, origin, destination)
+            _driverState.update { it.copy(previewRoutePoints = anchored) }
         }
     }
 
     private fun refreshPassengerStreetRoute(origin: LatLng, destination: LatLng) {
+        lastPassengerRouteOrigin = origin
         passengerRouteJob?.cancel()
         passengerRouteJob = viewModelScope.launch {
             val route = mapsRepository.fetchStreetRoute(origin, destination)
-            _passengerState.update { it.copy(streetRoutePoints = route.points) }
+            val anchored = anchorRouteEndpoints(route.points, origin, destination)
+            _passengerState.update { it.copy(streetRoutePoints = anchored) }
         }
     }
 
@@ -1452,13 +1513,15 @@ class MapViewModel(
     ) {
         driverRouteJob?.cancel()
         driverRouteJob = viewModelScope.launch {
-            val route = mapsRepository.fetchStreetRoute(origin, destination)
+            val rawRoute = mapsRepository.fetchStreetRoute(origin, destination)
+            val anchored = anchorRouteEndpoints(rawRoute.points, origin, destination)
+            val route = rawRoute.copy(points = anchored)
             val nowMs = System.currentTimeMillis()
             _driverState.update { state ->
                 val updated = updateRouteProgressForDriver(state, route, origin, destination)
                 updated.copy(
                     activeStreetRoute = route,
-                    displayedRoutePoints = route.points,
+                    displayedRoutePoints = anchored,
                     routeSourceLabel = route.sourceLabel,
                     lastRouteFetchDest = destination,
                     lastRouteFetchTimeMs = nowMs,
