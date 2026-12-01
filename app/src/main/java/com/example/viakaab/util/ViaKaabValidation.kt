@@ -1,5 +1,6 @@
 package com.example.viakaab.util
 
+import com.example.viakaab.model.ServiceMode
 import com.google.android.gms.maps.model.LatLng
 import java.util.Locale
 import kotlin.math.atan2
@@ -16,8 +17,36 @@ sealed class ValidationResult<out T> {
 object ViaKaabValidation {
 
     const val MIN_FARE_MXN = 25
+    const val MIN_ECONOMY_FARE_MXN = 15
+    const val MIN_FLASH_FARE_MXN = 18
+    const val STUDENT_DISCOUNT_PERCENT = 20
     const val MAX_FARE_MXN = 15_000
     const val MIN_ROUTE_SEPARATION_METERS = 30.0
+
+    fun minFareMxnFor(mode: ServiceMode, isStudentDiscount: Boolean = false): Int {
+        val baseMin = when (mode) {
+            ServiceMode.ECONOMY_MOTOTAXI -> MIN_ECONOMY_FARE_MXN
+            ServiceMode.FLASH_MOTO -> MIN_FLASH_FARE_MXN
+            ServiceMode.STANDARD -> 25
+            ServiceMode.COMFORT -> 35
+            ServiceMode.DELIVERY -> 25
+            ServiceMode.INTERCITY -> 60
+        }
+        return if (isStudentDiscount && mode != ServiceMode.DELIVERY) {
+            applyStudentDiscount(baseMin, STUDENT_DISCOUNT_PERCENT, minFareMxn = MIN_ECONOMY_FARE_MXN)
+        } else {
+            baseMin
+        }
+    }
+
+    fun applyStudentDiscount(
+        amountMxn: Int,
+        discountPercent: Int = STUDENT_DISCOUNT_PERCENT,
+        minFareMxn: Int = MIN_ECONOMY_FARE_MXN
+    ): Int {
+        val factor = ((100 - discountPercent).coerceIn(10, 95)) / 100.0
+        return (amountMxn * factor).roundToInt().coerceAtLeast(minFareMxn)
+    }
 
     fun isValidCoordinate(lat: Double, lng: Double): Boolean {
         return lat.isFinite() &&

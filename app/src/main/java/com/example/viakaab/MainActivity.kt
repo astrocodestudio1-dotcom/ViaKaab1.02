@@ -19,7 +19,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.viakaab.data.GoogleMapsRepository
-import com.example.viakaab.data.PlaceholderAiRepository
 import com.example.viakaab.data.SessionRepository
 import com.example.viakaab.data.SupabaseRepository
 import com.example.viakaab.model.ServiceMode
@@ -30,7 +29,6 @@ import com.example.viakaab.ui.screens.DriverProfileScreen
 import com.example.viakaab.ui.screens.EatsMarketplaceScreen
 import com.example.viakaab.ui.screens.EditProfileScreen
 import com.example.viakaab.ui.screens.FaceVerificationScreen
-import com.example.viakaab.ui.screens.GeminiChatScreen
 import com.example.viakaab.ui.screens.IneVerificationScreen
 import com.example.viakaab.ui.screens.LoginScreen
 import com.example.viakaab.ui.screens.MainContainerScreen
@@ -44,7 +42,6 @@ import com.example.viakaab.ui.screens.SupportScreen
 import com.example.viakaab.ui.screens.TermsScreen
 import com.example.viakaab.ui.theme.ViaKaabTheme
 import com.example.viakaab.viewmodel.AuthViewModel
-import com.example.viakaab.viewmodel.GeminiChatViewModel
 import com.example.viakaab.viewmodel.MainAppViewModel
 import com.example.viakaab.viewmodel.MapViewModel
 
@@ -96,13 +93,11 @@ fun ViaKaabAppNavigation(
     val sessionRepository = remember { SessionRepository(context) }
     val supabaseRepository = remember { SupabaseRepository() }
     val mapsRepository = remember { GoogleMapsRepository() }
-    val aiRepository = remember { PlaceholderAiRepository() }
     val appStore = remember { ViaKaabAppStore(sessionRepository) }
 
     val authViewModel = remember { AuthViewModel(sessionRepository, supabaseRepository) }
     val mainAppViewModel = remember { MainAppViewModel(sessionRepository, supabaseRepository, appStore) }
     val mapViewModel = remember { MapViewModel(sessionRepository, mapsRepository, appStore) }
-    val geminiChatViewModel = remember { GeminiChatViewModel(aiRepository) }
 
     NavHost(
         navController = navController,
@@ -229,10 +224,6 @@ fun ViaKaabAppNavigation(
                 onOpenTerms = {
                     appStore.dismissModal()
                     navController.navigate(ViaKaabRoute.Terms)
-                },
-                onOpenGeminiChat = {
-                    appStore.dismissModal()
-                    navController.navigate(ViaKaabRoute.GeminiChat)
                 },
                 onOpenDriverProfile = {
                     appStore.dismissModal()
@@ -404,13 +395,6 @@ fun ViaKaabAppNavigation(
 
         composable<ViaKaabRoute.Terms> {
             TermsScreen(onBack = { navController.popBackStack() })
-        }
-
-        composable<ViaKaabRoute.GeminiChat> {
-            GeminiChatScreen(
-                viewModel = geminiChatViewModel,
-                onBack = { navController.popBackStack() }
-            )
         }
 
         composable<ViaKaabRoute.FaceVerification> {

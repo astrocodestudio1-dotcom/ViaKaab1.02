@@ -192,13 +192,54 @@ class GoogleMapsRepository {
         return r * c
     }
 
-    fun suggestFareMxn(distanceKm: Double, mode: ServiceMode): Int {
+    fun suggestFareMxn(
+        distanceKm: Double,
+        mode: ServiceMode,
+        isStudentDiscount: Boolean = false
+    ): Int {
         val raw = when (mode) {
+            ServiceMode.ECONOMY_MOTOTAXI -> 15.0 + distanceKm * 5.5
+            ServiceMode.FLASH_MOTO -> 18.0 + distanceKm * 6.5
             ServiceMode.STANDARD -> 20.0 + distanceKm * 8.0
+            ServiceMode.COMFORT -> 30.0 + distanceKm * 11.0
             ServiceMode.DELIVERY -> 25.0 + distanceKm * 9.0
             ServiceMode.INTERCITY -> 80.0 + distanceKm * 8.5
         }
-        return ((raw / 5.0).roundToInt() * 5).coerceAtLeast(25)
+        val roundedBase = when (mode) {
+            ServiceMode.ECONOMY_MOTOTAXI -> ((raw / 5.0).roundToInt() * 5).coerceAtLeast(15)
+            ServiceMode.FLASH_MOTO -> ((raw / 5.0).roundToInt() * 5).coerceAtLeast(18)
+            ServiceMode.STANDARD -> ((raw / 5.0).roundToInt() * 5).coerceAtLeast(25)
+            ServiceMode.COMFORT -> ((raw / 5.0).roundToInt() * 5).coerceAtLeast(35)
+            ServiceMode.DELIVERY -> ((raw / 5.0).roundToInt() * 5).coerceAtLeast(25)
+            ServiceMode.INTERCITY -> ((raw / 5.0).roundToInt() * 5).coerceAtLeast(60)
+        }
+        return if (isStudentDiscount && mode != ServiceMode.DELIVERY) {
+            val discounted = (roundedBase * 0.80).roundToInt()
+            val minStudent = when (mode) {
+                ServiceMode.ECONOMY_MOTOTAXI -> 15
+                ServiceMode.FLASH_MOTO -> 16
+                ServiceMode.STANDARD -> 20
+                ServiceMode.COMFORT -> 28
+                ServiceMode.INTERCITY -> 50
+                ServiceMode.DELIVERY -> 25
+            }
+            discounted.coerceAtLeast(minStudent)
+        } else {
+            roundedBase
+        }
+    }
+
+    fun estimateEtaMinutes(
+        distanceKm: Double,
+        baseDurationSeconds: Int?,
+        mode: ServiceMode
+    ): Int {
+        val baseMins = if (baseDurationSeconds != null && baseDurationSeconds > 0) {
+            (baseDurationSeconds / 60.0)
+        } else {
+            (distanceKm * 2.6).coerceAtLeast(2.0)
+        }
+        return (baseMins * mode.etaMultiplier).roundToInt().coerceAtLeast(2)
     }
 
     fun calculateDistanceMeters(from: LatLng, to: LatLng): Double =

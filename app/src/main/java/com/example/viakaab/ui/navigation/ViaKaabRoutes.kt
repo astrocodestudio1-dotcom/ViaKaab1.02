@@ -54,9 +54,6 @@ sealed interface ViaKaabRoute {
     data object Terms : ViaKaabRoute
 
     @Serializable
-    data object GeminiChat : ViaKaabRoute
-
-    @Serializable
     data object FaceVerification : ViaKaabRoute
 
     @Serializable

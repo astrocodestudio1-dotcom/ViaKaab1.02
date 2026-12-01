@@ -198,4 +198,24 @@ class ViaKaabCoreValidationTest {
         assertEquals(19.5775, place.latLng.latitude, 0.00001)
         assertEquals(-88.0453, place.latLng.longitude, 0.00001)
     }
+
+    @Test
+    fun `passengerRideModes and student discount fares match expected tiers`() {
+        assertEquals(
+            listOf(
+                com.example.viakaab.model.ServiceMode.STANDARD,
+                com.example.viakaab.model.ServiceMode.COMFORT,
+                com.example.viakaab.model.ServiceMode.ECONOMY_MOTOTAXI,
+                com.example.viakaab.model.ServiceMode.FLASH_MOTO
+            ),
+            com.example.viakaab.model.ServiceMode.passengerRideModes
+        )
+        assertEquals(15, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.ECONOMY_MOTOTAXI, false))
+        assertEquals(18, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.FLASH_MOTO, false))
+        assertEquals(25, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.STANDARD, false))
+        assertEquals(35, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.COMFORT, false))
+        assertEquals(20, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.STANDARD, true))
+        assertEquals(28, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.COMFORT, true))
+        assertEquals(40, ViaKaabValidation.applyStudentDiscount(50))
+    }
 }

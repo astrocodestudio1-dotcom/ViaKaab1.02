@@ -38,6 +38,7 @@ class MainAppViewModel(
     val trustedContactPhone = sessionRepository.trustedContactPhone
     val passengerRating = sessionRepository.passengerRating
     val walletBalanceMxn = sessionRepository.walletBalanceMxn
+    val studentProfile = sessionRepository.studentProfile
 
     private val _actionState = MutableStateFlow(ProfileActionState())
     val actionState: StateFlow<ProfileActionState> = _actionState.asStateFlow()
@@ -181,6 +182,17 @@ class MainAppViewModel(
     fun saveTrustedContactPhone(phone: String) {
         sessionRepository.saveTrustedContactPhone(phone)
         _actionState.update { it.copy(message = "Contacto de confianza guardado") }
+    }
+
+    fun updateStudentDiscount(enabled: Boolean, schoolName: String) {
+        sessionRepository.updateStudentDiscount(enabled, schoolName)
+        val msg = if (enabled) {
+            val campus = schoolName.trim().takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+            "Descuento Estudiantil -20% activado$campus"
+        } else {
+            "Descuento Estudiantil desactivado"
+        }
+        _actionState.update { it.copy(message = msg) }
     }
 
     fun logout() {

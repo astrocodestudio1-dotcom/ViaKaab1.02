@@ -9,12 +9,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,7 +54,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AirlineSeatReclineExtra
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ElectricRickshaw
 import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GpsFixed
@@ -66,6 +73,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.ShareLocation
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -127,6 +135,7 @@ import com.example.viakaab.ui.components.shareRouteViaWhatsApp
 import com.example.viakaab.ui.theme.BrandAmber
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
+import com.example.viakaab.ui.theme.BrandGold
 import com.example.viakaab.ui.theme.BrandRed
 import com.example.viakaab.ui.theme.BrandSkyTint
 import com.example.viakaab.ui.theme.PureWhite
@@ -135,6 +144,7 @@ import com.example.viakaab.ui.theme.Slate400
 import com.example.viakaab.ui.theme.Slate700
 import com.example.viakaab.ui.theme.Slate800
 import com.example.viakaab.ui.theme.Slate900
+import com.example.viakaab.ui.theme.Slate950
 import com.example.viakaab.util.ValidationResult
 import com.example.viakaab.util.ViaKaabValidation
 import com.example.viakaab.viewmodel.MapViewModel
@@ -316,9 +326,12 @@ fun PassengerMapScreen(
 
     if (showConfirmDialog) {
         val title = when (uiState.selectedMode) {
+            ServiceMode.STANDARD -> "Confirmar Viaje Estándar"
+            ServiceMode.COMFORT -> "Confirmar Viaje Confort (A/C)"
+            ServiceMode.ECONOMY_MOTOTAXI -> "Confirmar Mototaxi Económico"
+            ServiceMode.FLASH_MOTO -> "Confirmar Moto Flash"
             ServiceMode.DELIVERY -> "Confirmar Envío de Paquete"
             ServiceMode.INTERCITY -> "Confirmar Viaje Interurbano"
-            ServiceMode.STANDARD -> "Confirmar Viaje Local"
         }
 
         AlertDialog(
@@ -383,7 +396,17 @@ fun PassengerMapScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Tu oferta de tarifa", color = Slate300, fontSize = 13.sp)
+                            Column {
+                                Text("Tu oferta de tarifa", color = Slate300, fontSize = 13.sp)
+                                if (uiState.isStudentDiscountActive && uiState.selectedMode != ServiceMode.DELIVERY) {
+                                    Text(
+                                        text = "Incluye -20% Tarifa Estudiante",
+                                        color = BrandGold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
                             Text("$${uiState.fareOfferText} MXN", color = BrandEmerald, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         }
                     }
@@ -576,11 +599,19 @@ fun PassengerMapScreen(
         }
 
         // Floating Window / Draggable Bubble + Floating Controls
-        val floatingAccent = when {
+        val targetFloatingAccent = when {
             liveTrip != null -> BrandEmerald
+            uiState.selectedMode == ServiceMode.COMFORT -> BrandBlue
+            uiState.selectedMode == ServiceMode.ECONOMY_MOTOTAXI -> BrandAmber
+            uiState.selectedMode == ServiceMode.FLASH_MOTO -> BrandGold
             uiState.selectedMode == ServiceMode.DELIVERY -> BrandBlue
             else -> BrandEmerald
         }
+        val floatingAccent by animateColorAsState(
+            targetValue = targetFloatingAccent,
+            animationSpec = tween(250),
+            label = "passenger_floating_accent"
+        )
         val livePulseTransition = rememberInfiniteTransition(label = "passenger_live_pulse")
         val liveDotAlpha by livePulseTransition.animateFloat(
             initialValue = 0.35f,
@@ -699,11 +730,7 @@ fun PassengerMapScreen(
                                 )
                                 Spacer(modifier = Modifier.width(7.dp))
                                 Icon(
-                                    imageVector = when (uiState.selectedMode) {
-                                        ServiceMode.DELIVERY -> Icons.Default.TwoWheeler
-                                        ServiceMode.INTERCITY -> Icons.Default.Route
-                                        ServiceMode.STANDARD -> Icons.Default.DirectionsCar
-                                    },
+                                    imageVector = serviceModeIcon(uiState.selectedMode),
                                     contentDescription = null,
                                     tint = floatingAccent,
                                     modifier = Modifier.size(17.dp)
@@ -960,27 +987,49 @@ fun PassengerMapScreen(
                             .padding(bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ServiceModeChip(
-                            icon = Icons.Default.DirectionsCar,
-                            label = "Estándar",
-                            selected = uiState.selectedMode == ServiceMode.STANDARD,
-                            testTag = "mode_standard_chip",
-                            onClick = { mapViewModel.setServiceMode(ServiceMode.STANDARD) }
-                        )
-                        ServiceModeChip(
-                            icon = Icons.Default.Route,
-                            label = "Ciudad a Ciudad",
-                            selected = uiState.selectedMode == ServiceMode.INTERCITY,
-                            testTag = "mode_intercity_chip",
-                            onClick = { mapViewModel.setServiceMode(ServiceMode.INTERCITY) }
-                        )
-                        ServiceModeChip(
-                            icon = Icons.Default.TwoWheeler,
-                            label = "Entregas / Envíos",
-                            selected = uiState.selectedMode == ServiceMode.DELIVERY,
-                            testTag = "mode_delivery_chip",
-                            onClick = { mapViewModel.setServiceMode(ServiceMode.DELIVERY) }
-                        )
+                        val baseTrafficSeconds = uiState.selectedRoute?.effectiveDurationSeconds
+                        val distKm = uiState.estimatedDistanceKm
+                        if (uiState.selectedMode == ServiceMode.INTERCITY || uiState.selectedMode == ServiceMode.DELIVERY) {
+                            val activeSpecialMode = uiState.selectedMode
+                            val specialPrice = distKm?.let { mapViewModel.suggestFareFor(it, activeSpecialMode) }
+                            val specialEta = distKm?.let { mapViewModel.estimateEtaFor(it, baseTrafficSeconds, activeSpecialMode) }
+                            ServiceModeCarouselCard(
+                                icon = serviceModeIcon(activeSpecialMode),
+                                title = activeSpecialMode.label,
+                                subtitle = activeSpecialMode.subtitle,
+                                priceEtaLabel = if (specialPrice != null && specialEta != null) {
+                                    "$$specialPrice · ${specialEta}m"
+                                } else null,
+                                accentColor = BrandBlue,
+                                selected = true,
+                                testTag = if (activeSpecialMode == ServiceMode.INTERCITY) "mode_intercity_chip" else "mode_delivery_chip",
+                                onClick = { mapViewModel.setServiceMode(activeSpecialMode) }
+                            )
+                        }
+                        ServiceMode.passengerRideModes.forEach { rideMode ->
+                            val accent = serviceModeAccentColor(rideMode)
+                            val modePrice = distKm?.let { mapViewModel.suggestFareFor(it, rideMode) }
+                            val modeEta = distKm?.let { mapViewModel.estimateEtaFor(it, baseTrafficSeconds, rideMode) }
+                            val testTag = when (rideMode) {
+                                ServiceMode.STANDARD -> "mode_standard_chip"
+                                ServiceMode.COMFORT -> "mode_comfort_chip"
+                                ServiceMode.ECONOMY_MOTOTAXI -> "mode_economy_chip"
+                                ServiceMode.FLASH_MOTO -> "mode_flash_chip"
+                                else -> "mode_${rideMode.name.lowercase()}_chip"
+                            }
+                            ServiceModeCarouselCard(
+                                icon = serviceModeIcon(rideMode),
+                                title = rideMode.label,
+                                subtitle = rideMode.subtitle,
+                                priceEtaLabel = if (modePrice != null && modeEta != null) {
+                                    "$$modePrice · ${modeEta}m"
+                                } else null,
+                                accentColor = accent,
+                                selected = uiState.selectedMode == rideMode,
+                                testTag = testTag,
+                                onClick = { mapViewModel.setServiceMode(rideMode) }
+                            )
+                        }
                     }
 
                     Row(
@@ -1268,12 +1317,17 @@ fun PassengerMapScreen(
                     val pickupHint = when (uiState.selectedMode) {
                         ServiceMode.DELIVERY -> "Recolección (Ubicación actual en tiempo real)"
                         ServiceMode.INTERCITY -> "Origen (Ubicación actual en tiempo real)"
-                        ServiceMode.STANDARD -> "Recogida (Ubicación actual en tiempo real)"
+                        ServiceMode.ECONOMY_MOTOTAXI -> "Recogida Mototaxi (Ubicación en vivo)"
+                        ServiceMode.FLASH_MOTO -> "Recogida Flash Moto (Ubicación en vivo)"
+                        ServiceMode.STANDARD, ServiceMode.COMFORT -> "Recogida (Ubicación actual en tiempo real)"
                     }
                     val destHint = when (uiState.selectedMode) {
                         ServiceMode.DELIVERY -> "Entrega de Paquete (¿A dónde lo llevan?)"
                         ServiceMode.INTERCITY -> "Ciudad de Destino (ej. Tulum, Chetumal)"
-                        ServiceMode.STANDARD -> "Destino (o toca en el mapa)"
+                        ServiceMode.STANDARD,
+                        ServiceMode.COMFORT,
+                        ServiceMode.ECONOMY_MOTOTAXI,
+                        ServiceMode.FLASH_MOTO -> "Destino (o toca en el mapa)"
                     }
 
                     OutlinedTextField(
@@ -1628,8 +1682,70 @@ fun PassengerMapScreen(
 
                     val fareLabel = when (uiState.selectedMode) {
                         ServiceMode.STANDARD -> "Tu oferta de tarifa en $ MXN (ej. $25)"
-                        ServiceMode.DELIVERY -> "Tu oferta de tarifa en $ MXN (ej. $30)"
-                        ServiceMode.INTERCITY -> "Tu oferta de tarifa en $ MXN (ej. $120)"
+                        ServiceMode.COMFORT -> "Tu oferta Confort A/C en $ MXN (ej. $35)"
+                        ServiceMode.ECONOMY_MOTOTAXI -> "Tu oferta Mototaxi en $ MXN (ej. $15)"
+                        ServiceMode.FLASH_MOTO -> "Tu oferta Moto Flash en $ MXN (ej. $18)"
+                        ServiceMode.DELIVERY -> "Tu oferta de envío en $ MXN (ej. $30)"
+                        ServiceMode.INTERCITY -> "Tu oferta Interurbana en $ MXN (ej. $120)"
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (uiState.selectedMode != ServiceMode.DELIVERY) {
+                            FilterChip(
+                                selected = uiState.isStudentDiscountActive,
+                                onClick = mapViewModel::toggleStudentDiscount,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.School,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = if (uiState.isStudentDiscountActive) "Estudiante -20% ✓" else "Estudiante -20%",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Slate800,
+                                    labelColor = BrandGold,
+                                    iconColor = BrandGold,
+                                    selectedContainerColor = BrandGold,
+                                    selectedLabelColor = Slate950,
+                                    selectedLeadingIconColor = Slate950
+                                ),
+                                modifier = Modifier.testTag("student_discount_toggle_chip")
+                            )
+                        }
+                        listOf(-5 to "-$5", 5 to "+$5", 10 to "+$10").forEach { (delta, label) ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Slate800,
+                                border = BorderStroke(1.dp, Slate700),
+                                modifier = Modifier.clickable { mapViewModel.adjustFareOffer(delta) }
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (delta > 0) BrandEmerald else BrandSkyTint,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
 
                     OutlinedTextField(
@@ -1647,25 +1763,33 @@ fun PassengerMapScreen(
                             Icon(
                                 imageVector = Icons.Default.Payments,
                                 contentDescription = null,
-                                tint = BrandEmerald,
+                                tint = floatingAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                         },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        colors = darkMapFieldColors(BrandBlue),
+                        colors = darkMapFieldColors(floatingAccent),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 14.dp)
+                            .padding(bottom = 12.dp)
                             .testTag("fare_offer_input")
                     )
 
-                    val buttonLabel = when (uiState.selectedMode) {
+                    val baseButtonLabel = when (uiState.selectedMode) {
+                        ServiceMode.STANDARD -> "Solicitar Estándar"
+                        ServiceMode.COMFORT -> "Solicitar Confort"
+                        ServiceMode.ECONOMY_MOTOTAXI -> "Solicitar Mototaxi"
+                        ServiceMode.FLASH_MOTO -> "Solicitar Moto Flash"
                         ServiceMode.DELIVERY -> "Solicitar Envío de Paquete"
                         ServiceMode.INTERCITY -> "Solicitar Viaje Interurbano"
-                        ServiceMode.STANDARD -> "Solicitar Viaje (Felipe Carrillo Puerto)"
                     }
+                    val farePreviewSuffix = uiState.fareOfferText.trim().toIntOrNull()
+                        ?.takeIf { it > 0 }
+                        ?.let { " · $$it MXN" }
+                        .orEmpty()
+                    val buttonLabel = "$baseButtonLabel$farePreviewSuffix"
 
                     Button(
                         onClick = {
@@ -1679,7 +1803,11 @@ fun PassengerMapScreen(
                                 Toast.makeText(context, validationError, Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            when (val fareCheck = ViaKaabValidation.validateFareOffer(uiState.fareOfferText)) {
+                            val minFare = ViaKaabValidation.minFareMxnFor(
+                                uiState.selectedMode,
+                                uiState.isStudentDiscountActive
+                            )
+                            when (val fareCheck = ViaKaabValidation.validateFareOffer(uiState.fareOfferText, minFareMxn = minFare)) {
                                 is ValidationResult.Invalid -> {
                                     Toast.makeText(context, fareCheck.errorMessage, Toast.LENGTH_SHORT).show()
                                 }
@@ -1689,8 +1817,12 @@ fun PassengerMapScreen(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = BrandEmerald,
-                            contentColor = PureWhite
+                            containerColor = floatingAccent,
+                            contentColor = if (uiState.selectedMode == ServiceMode.FLASH_MOTO || uiState.selectedMode == ServiceMode.ECONOMY_MOTOTAXI) {
+                                Slate950
+                            } else {
+                                PureWhite
+                            }
                         ),
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
@@ -1698,13 +1830,19 @@ fun PassengerMapScreen(
                             .height(52.dp)
                             .testTag("request_trip_button")
                     ) {
-                        Text(
-                            text = buttonLabel,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        AnimatedContent(
+                            targetState = buttonLabel,
+                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                            label = "cta_label_anim"
+                        ) { labelText ->
+                            Text(
+                                text = labelText,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                             }
                         }
@@ -1797,29 +1935,92 @@ private fun PassengerPipFloatingView(
     }
 }
 
+private fun serviceModeIcon(mode: ServiceMode): ImageVector = when (mode) {
+    ServiceMode.STANDARD -> Icons.Default.DirectionsCar
+    ServiceMode.COMFORT -> Icons.Default.AirlineSeatReclineExtra
+    ServiceMode.ECONOMY_MOTOTAXI -> Icons.Default.ElectricRickshaw
+    ServiceMode.FLASH_MOTO -> Icons.Default.Bolt
+    ServiceMode.INTERCITY -> Icons.Default.Route
+    ServiceMode.DELIVERY -> Icons.Default.TwoWheeler
+}
+
+private fun serviceModeAccentColor(mode: ServiceMode): Color = when (mode) {
+    ServiceMode.STANDARD -> BrandEmerald
+    ServiceMode.COMFORT -> BrandBlue
+    ServiceMode.ECONOMY_MOTOTAXI -> BrandAmber
+    ServiceMode.FLASH_MOTO -> BrandGold
+    ServiceMode.INTERCITY -> BrandBlue
+    ServiceMode.DELIVERY -> BrandBlue
+}
+
 @Composable
-private fun ServiceModeChip(
+private fun ServiceModeCarouselCard(
     icon: ImageVector,
-    label: String,
+    title: String,
+    subtitle: String,
+    priceEtaLabel: String?,
+    accentColor: Color,
     selected: Boolean,
     testTag: String,
     onClick: () -> Unit
 ) {
-    Button(
-        onClick = onClick,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (selected) BrandBlue else Slate800,
-            contentColor = if (selected) PureWhite else Slate300
-        ),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-        shape = RoundedCornerShape(20.dp),
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) accentColor.copy(alpha = 0.22f) else Slate800,
+        animationSpec = tween(200),
+        label = "service_card_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) accentColor else Slate700,
+        animationSpec = tween(200),
+        label = "service_card_border"
+    )
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
         modifier = Modifier
-            .height(44.dp)
+            .widthIn(min = 108.dp)
+            .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(text = label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 13.sp)
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accentColor.copy(alpha = if (selected) 0.30f else 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (selected) PureWhite else accentColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column {
+                Text(
+                    text = title,
+                    color = PureWhite,
+                    fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = priceEtaLabel ?: subtitle,
+                    color = if (priceEtaLabel != null) accentColor else Slate400,
+                    fontWeight = if (priceEtaLabel != null) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
     }
 }
 

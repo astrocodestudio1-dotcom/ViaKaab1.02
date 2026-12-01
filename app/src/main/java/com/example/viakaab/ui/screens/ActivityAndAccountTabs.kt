@@ -26,17 +26,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AirlineSeatReclineExtra
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ElectricRickshaw
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -77,15 +80,17 @@ import com.example.viakaab.model.InboxMessage
 import com.example.viakaab.model.PassengerRatingState
 import com.example.viakaab.model.ScheduledRide
 import com.example.viakaab.model.ServiceMode
+import com.example.viakaab.model.StudentProfileState
 import com.example.viakaab.model.TripRecord
 import com.example.viakaab.model.UserRole
 import com.example.viakaab.model.UserSession
 import com.example.viakaab.model.ViaKaabModal
+import com.example.viakaab.ui.theme.BrandAmber
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
+import com.example.viakaab.ui.theme.BrandGold
 import com.example.viakaab.ui.theme.BrandRed
 import com.example.viakaab.ui.theme.BrandSky
-import com.example.viakaab.ui.theme.BrandSkyDark
 import com.example.viakaab.ui.theme.BrandSkyTint
 import com.example.viakaab.ui.theme.PureWhite
 import com.example.viakaab.ui.theme.Slate300
@@ -313,11 +318,17 @@ fun ActivityTabContent(
                 val modeIcon = when (trip.mode) {
                     ServiceMode.DELIVERY -> Icons.Default.LocalShipping
                     ServiceMode.INTERCITY -> Icons.Default.Route
+                    ServiceMode.COMFORT -> Icons.Default.AirlineSeatReclineExtra
+                    ServiceMode.ECONOMY_MOTOTAXI -> Icons.Default.ElectricRickshaw
+                    ServiceMode.FLASH_MOTO -> Icons.Default.TwoWheeler
                     ServiceMode.STANDARD -> Icons.Default.DirectionsCar
                 }
                 val accent = when (trip.mode) {
                     ServiceMode.DELIVERY -> BrandBlue
                     ServiceMode.INTERCITY -> BrandSky
+                    ServiceMode.COMFORT -> BrandSkyTint
+                    ServiceMode.ECONOMY_MOTOTAXI -> BrandAmber
+                    ServiceMode.FLASH_MOTO -> BrandGold
                     ServiceMode.STANDARD -> BrandEmerald
                 }
                 Card(
@@ -415,6 +426,7 @@ fun AccountTabContent(
     session: UserSession,
     passengerRating: PassengerRatingState,
     walletBalanceMxn: Int,
+    studentProfile: StudentProfileState,
     inboxMessages: List<InboxMessage>,
     activeModal: ViaKaabModal?,
     onOpenModal: (ViaKaabModal) -> Unit,
@@ -424,7 +436,6 @@ fun AccountTabContent(
     onOpenSupport: () -> Unit,
     onOpenPaymentMethods: () -> Unit,
     onOpenTerms: () -> Unit,
-    onOpenGeminiChat: () -> Unit,
     onOpenDriverProfile: () -> Unit,
     onSwitchRole: (UserRole) -> Unit,
     onLogout: () -> Unit
@@ -744,14 +755,16 @@ fun AccountTabContent(
 
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            colors = CardDefaults.cardColors(containerColor = Slate800),
+            border = BorderStroke(
+                1.dp,
+                if (studentProfile.isStudentVerified) BrandEmerald.copy(alpha = 0.65f) else BrandGold.copy(alpha = 0.35f)
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 14.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Brush.horizontalGradient(colors = listOf(BrandBlue, BrandSkyDark)))
-                .clickable(onClick = onOpenGeminiChat)
-                .testTag("account_gemini_ai_card")
+                .clickable { onOpenModal(ViaKaabModal.StudentDiscount) }
+                .testTag("account_student_discount_card")
         ) {
             Row(
                 modifier = Modifier.padding(18.dp),
@@ -761,28 +774,59 @@ fun AccountTabContent(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(PureWhite.copy(alpha = 0.18f)),
+                        .background(
+                            if (studentProfile.isStudentVerified) BrandEmerald.copy(alpha = 0.18f)
+                            else BrandGold.copy(alpha = 0.16f)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        tint = PureWhite,
+                        imageVector = Icons.Default.School,
+                        contentDescription = "Beneficio Estudiantes",
+                        tint = if (studentProfile.isStudentVerified) BrandEmerald else BrandGold,
                         modifier = Modifier.size(24.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Tarifa Estudiantes",
+                            color = PureWhite,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (studentProfile.isStudentVerified) BrandEmerald else BrandGold.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = if (studentProfile.isStudentVerified) "-20% ACTIVO" else "-20% OFF",
+                                color = if (studentProfile.isStudentVerified) PureWhite else BrandGold,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "Asistente IA ViaKaab",
-                        color = PureWhite,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Consulta tarifas sugeridas y rutas en Felipe Carrillo Puerto",
-                        color = BrandSkyTint,
-                        fontSize = 13.sp
+                        text = if (studentProfile.isStudentVerified) {
+                            val campus = studentProfile.schoolName.ifBlank { "Credencial estudiantil" }
+                            "Descuento activo · $campus"
+                        } else {
+                            "Activa tu 20% de descuento en Estándar, Confort, Mototaxi y Flash"
+                        },
+                        color = Slate300,
+                        fontSize = 12.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

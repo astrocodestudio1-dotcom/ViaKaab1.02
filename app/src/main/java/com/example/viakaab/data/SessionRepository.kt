@@ -9,6 +9,7 @@ import com.example.viakaab.model.PaymentMethodType
 import com.example.viakaab.model.SavedCardInfo
 import com.example.viakaab.model.ScheduledRide
 import com.example.viakaab.model.ServiceMode
+import com.example.viakaab.model.StudentProfileState
 import com.example.viakaab.model.TripRecord
 import com.example.viakaab.model.UserRole
 import com.example.viakaab.model.UserSession
@@ -62,6 +63,9 @@ class SessionRepository(context: Context) {
 
     private val _walletBalanceMxn = MutableStateFlow(readWalletBalanceMxn())
     val walletBalanceMxn: StateFlow<Int> = _walletBalanceMxn.asStateFlow()
+
+    private val _studentProfile = MutableStateFlow(readStudentProfile())
+    val studentProfile: StateFlow<StudentProfileState> = _studentProfile.asStateFlow()
 
     private val _inboxMessages = MutableStateFlow(
         listOf(
@@ -173,6 +177,22 @@ class SessionRepository(context: Context) {
     private fun readWalletBalanceMxn(): Int =
         prefs.getInt(KEY_WALLET_BALANCE_MXN, 0).coerceAtLeast(0)
 
+    private fun readStudentProfile(): StudentProfileState {
+        val raw = prefs.getString(KEY_STUDENT_PROFILE_JSON, null) ?: return StudentProfileState()
+        return runCatching { json.decodeFromString<StudentProfileState>(raw) }
+            .getOrDefault(StudentProfileState())
+    }
+
+    fun updateStudentDiscount(enabled: Boolean, schoolName: String) {
+        val updated = StudentProfileState(
+            isStudentVerified = enabled,
+            schoolName = schoolName.trim(),
+            discountPercent = 20
+        )
+        prefs.edit().putString(KEY_STUDENT_PROFILE_JSON, json.encodeToString(updated)).apply()
+        _studentProfile.value = updated
+    }
+
     fun creditWallet(amountMxn: Int) {
         if (amountMxn <= 0) return
         _walletBalanceMxn.update { current ->
@@ -265,11 +285,15 @@ class SessionRepository(context: Context) {
         _trustedContactPhone.value = ""
         _passengerRating.value = PassengerRatingState()
         _walletBalanceMxn.value = 0
+        _studentProfile.value = StudentProfileState()
     }
 
     fun addTripRequest(origin: String, destination: String, fareMxn: String, mode: ServiceMode) {
         val statusText = when (mode) {
             ServiceMode.STANDARD -> "Viaje Estándar solicitado ✓"
+            ServiceMode.COMFORT -> "Viaje Confort solicitado ✓"
+            ServiceMode.ECONOMY_MOTOTAXI -> "Mototaxi Económico solicitado ✓"
+            ServiceMode.FLASH_MOTO -> "Moto Flash solicitada ✓"
             ServiceMode.INTERCITY -> "Viaje Interurbano solicitado ✓"
             ServiceMode.DELIVERY -> "Envío de paquete solicitado ✓"
         }
@@ -458,5 +482,6 @@ class SessionRepository(context: Context) {
         private const val KEY_TRUSTED_CONTACT_PHONE = "trustedContactPhone"
         private const val KEY_PASSENGER_RATING_JSON = "passengerRatingJson"
         private const val KEY_WALLET_BALANCE_MXN = "walletBalanceMxn"
+        private const val KEY_STUDENT_PROFILE_JSON = "studentProfileJson"
     }
 }

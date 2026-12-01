@@ -4,12 +4,16 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,8 +43,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccessibleForward
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AirlineSeatReclineExtra
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ElectricRickshaw
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
@@ -50,6 +57,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
@@ -74,6 +82,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -110,10 +120,13 @@ import com.example.viakaab.model.MainTab
 import com.example.viakaab.model.ScheduledRide
 import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.StatusBannerTone
+import com.example.viakaab.model.StudentProfileState
 import com.example.viakaab.model.UserRole
 import com.example.viakaab.model.ViaKaabModal
+import com.example.viakaab.ui.theme.BrandAmber
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
+import com.example.viakaab.ui.theme.BrandGold
 import com.example.viakaab.ui.theme.BrandRed
 import com.example.viakaab.ui.theme.BrandSky
 import com.example.viakaab.ui.theme.BrandSkyTint
@@ -141,7 +154,6 @@ fun MainContainerScreen(
     onOpenSupport: () -> Unit,
     onOpenPaymentMethods: () -> Unit,
     onOpenTerms: () -> Unit,
-    onOpenGeminiChat: () -> Unit,
     onOpenDriverProfile: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -155,6 +167,7 @@ fun MainContainerScreen(
     val inboxMessages by viewModel.inboxMessages.collectAsStateWithLifecycle()
     val passengerRating by viewModel.passengerRating.collectAsStateWithLifecycle()
     val walletBalanceMxn by viewModel.walletBalanceMxn.collectAsStateWithLifecycle()
+    val studentProfile by viewModel.studentProfile.collectAsStateWithLifecycle()
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
     val unreadCount = inboxMessages.count { it.isUnread }
 
@@ -186,6 +199,28 @@ fun MainContainerScreen(
             onLaunchNow = { mode ->
                 viewModel.appStore.dismissModal()
                 onOpenPassengerMap(mode, "")
+            },
+            onDismiss = viewModel.appStore::dismissModal
+        )
+    }
+
+    if (activeModal is ViaKaabModal.StudentDiscount) {
+        StudentDiscountDialog(
+            studentProfile = studentProfile,
+            onSave = { enabled, schoolName ->
+                viewModel.updateStudentDiscount(enabled, schoolName)
+                viewModel.appStore.dismissModal()
+            },
+            onSaveAndRequestRide = { enabled, schoolName ->
+                viewModel.updateStudentDiscount(enabled, schoolName)
+                viewModel.appStore.dismissModal()
+                val note = if (enabled) {
+                    val campus = schoolName.trim().takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
+                    "Tarifa Estudiante -20%$campus"
+                } else {
+                    ""
+                }
+                onOpenPassengerMap(ServiceMode.ECONOMY_MOTOTAXI, note)
             },
             onDismiss = viewModel.appStore::dismissModal
         )
@@ -317,54 +352,66 @@ fun MainContainerScreen(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.TopCenter
                 ) {
-                    tabStateHolder.SaveableStateProvider(selectedTab.name) {
-                        when (selectedTab) {
-                            MainTab.HOME -> HomeTabContent(
-                                locationState = globalState.userLocation,
-                                scheduledCount = scheduledRides.size,
-                                onOpenPassengerMap = onOpenPassengerMap,
-                                onOpenQuickDestination = onOpenQuickDestination,
-                                onOpenEatsMarketplace = onOpenEatsMarketplace,
-                                onOpenSchedule = { viewModel.appStore.openModal(ViaKaabModal.ScheduleRide) }
-                            )
-                            MainTab.SERVICES -> ServicesTabContent(
-                                onOpenPassengerMap = onOpenPassengerMap,
-                                onOpenEatsMarketplace = onOpenEatsMarketplace,
-                                onOpenSchedule = { viewModel.appStore.openModal(ViaKaabModal.ScheduleRide) }
-                            )
-                            MainTab.ACTIVITY -> ActivityTabContent(
-                                trips = trips,
-                                scheduledRides = scheduledRides,
-                                onRepeatTrip = { mode -> onOpenPassengerMap(mode, "") },
-                                onCancelScheduled = viewModel::cancelScheduledRide,
-                                onRequestTrip = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
-                            )
-                            MainTab.ACCOUNT -> AccountTabContent(
-                                session = session,
-                                passengerRating = passengerRating,
-                                walletBalanceMxn = walletBalanceMxn,
-                                inboxMessages = inboxMessages,
-                                activeModal = activeModal,
-                                onOpenModal = viewModel.appStore::openModal,
-                                onDismissModal = viewModel.appStore::dismissModal,
-                                onMarkInboxRead = viewModel::markInboxRead,
-                                onOpenProfile = onOpenProfile,
-                                onOpenSupport = onOpenSupport,
-                                onOpenPaymentMethods = onOpenPaymentMethods,
-                                onOpenTerms = onOpenTerms,
-                                onOpenGeminiChat = onOpenGeminiChat,
-                                onOpenDriverProfile = onOpenDriverProfile,
-                                onSwitchRole = { newRole: UserRole ->
-                                    viewModel.switchRole(newRole)
-                                    if (newRole.isDriverRole) {
-                                        onOpenDriverMap()
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            fadeIn(tween(190)) togetherWith fadeOut(tween(130))
+                        },
+                        label = "main_tab_transition"
+                    ) { tab ->
+                        tabStateHolder.SaveableStateProvider(tab.name) {
+                            when (tab) {
+                                MainTab.HOME -> HomeTabContent(
+                                    locationState = globalState.userLocation,
+                                    scheduledCount = scheduledRides.size,
+                                    studentProfile = studentProfile,
+                                    onOpenPassengerMap = onOpenPassengerMap,
+                                    onOpenQuickDestination = onOpenQuickDestination,
+                                    onOpenEatsMarketplace = onOpenEatsMarketplace,
+                                    onOpenSchedule = { viewModel.appStore.openModal(ViaKaabModal.ScheduleRide) },
+                                    onOpenStudentDiscount = { viewModel.appStore.openModal(ViaKaabModal.StudentDiscount) }
+                                )
+                                MainTab.SERVICES -> ServicesTabContent(
+                                    studentProfile = studentProfile,
+                                    onOpenPassengerMap = onOpenPassengerMap,
+                                    onOpenEatsMarketplace = onOpenEatsMarketplace,
+                                    onOpenSchedule = { viewModel.appStore.openModal(ViaKaabModal.ScheduleRide) },
+                                    onOpenStudentDiscount = { viewModel.appStore.openModal(ViaKaabModal.StudentDiscount) }
+                                )
+                                MainTab.ACTIVITY -> ActivityTabContent(
+                                    trips = trips,
+                                    scheduledRides = scheduledRides,
+                                    onRepeatTrip = { mode -> onOpenPassengerMap(mode, "") },
+                                    onCancelScheduled = viewModel::cancelScheduledRide,
+                                    onRequestTrip = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
+                                )
+                                MainTab.ACCOUNT -> AccountTabContent(
+                                    session = session,
+                                    passengerRating = passengerRating,
+                                    walletBalanceMxn = walletBalanceMxn,
+                                    studentProfile = studentProfile,
+                                    inboxMessages = inboxMessages,
+                                    activeModal = activeModal,
+                                    onOpenModal = viewModel.appStore::openModal,
+                                    onDismissModal = viewModel.appStore::dismissModal,
+                                    onMarkInboxRead = viewModel::markInboxRead,
+                                    onOpenProfile = onOpenProfile,
+                                    onOpenSupport = onOpenSupport,
+                                    onOpenPaymentMethods = onOpenPaymentMethods,
+                                    onOpenTerms = onOpenTerms,
+                                    onOpenDriverProfile = onOpenDriverProfile,
+                                    onSwitchRole = { newRole: UserRole ->
+                                        viewModel.switchRole(newRole)
+                                        if (newRole.isDriverRole) {
+                                            onOpenDriverMap()
+                                        }
+                                    },
+                                    onLogout = {
+                                        viewModel.logout()
+                                        onLogout()
                                     }
-                                },
-                                onLogout = {
-                                    viewModel.logout()
-                                    onLogout()
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -386,10 +433,12 @@ private fun navItemColors() = NavigationBarItemDefaults.colors(
 private fun HomeTabContent(
     locationState: LocationState,
     scheduledCount: Int,
+    studentProfile: StudentProfileState,
     onOpenPassengerMap: (ServiceMode, String) -> Unit,
     onOpenQuickDestination: (ServiceMode, String) -> Unit,
     onOpenEatsMarketplace: (String, String) -> Unit,
-    onOpenSchedule: () -> Unit
+    onOpenSchedule: () -> Unit,
+    onOpenStudentDiscount: () -> Unit
 ) {
     var showEatsTab by rememberSaveable { mutableStateOf(false) }
     val gpsPulseTransition = rememberInfiniteTransition(label = "home_gps_pulse")
@@ -510,6 +559,16 @@ private fun HomeTabContent(
                 .fillMaxWidth()
                 .padding(bottom = 18.dp)
         ) {
+            val viaKaabPillBg by animateColorAsState(
+                targetValue = if (!showEatsTab) BrandEmerald else Color.Transparent,
+                animationSpec = tween(220),
+                label = "pill_viakaab_bg"
+            )
+            val eatsPillBg by animateColorAsState(
+                targetValue = if (showEatsTab) BrandBlue else Color.Transparent,
+                animationSpec = tween(220),
+                label = "pill_eats_bg"
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -520,7 +579,7 @@ private fun HomeTabContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (!showEatsTab) BrandEmerald else Color.Transparent)
+                        .background(viaKaabPillBg)
                         .clickable { showEatsTab = false }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
@@ -548,7 +607,7 @@ private fun HomeTabContent(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(if (showEatsTab) BrandBlue else Color.Transparent)
+                        .background(eatsPillBg)
                         .clickable { showEatsTab = true }
                         .padding(vertical = 12.dp)
                         .testTag("home_eats_tab"),
@@ -582,7 +641,10 @@ private fun HomeTabContent(
                     Card(
                         shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(containerColor = UberCard),
-                        border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.45f)),
+                        border = BorderStroke(
+                            1.dp,
+                            if (studentProfile.isStudentVerified) BrandGold.copy(alpha = 0.55f) else BrandEmerald.copy(alpha = 0.45f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
@@ -618,10 +680,16 @@ private fun HomeTabContent(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Tarifa justa · Desde $25 MXN",
-                                    color = BrandEmerald,
+                                    text = if (studentProfile.isStudentVerified) {
+                                        "Tarifa Estudiante -20% activa · Mototaxi, Flash y Auto"
+                                    } else {
+                                        "Mototaxi, Flash, Estándar y Confort · Desde $15 MXN"
+                                    },
+                                    color = if (studentProfile.isStudentVerified) BrandGold else BrandEmerald,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             OutlinedButton(
@@ -680,33 +748,69 @@ private fun HomeTabContent(
                         }
                     }
 
-                    Text(
-                        text = "Para ti",
-                        color = PureWhite,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(bottom = 14.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Para ti",
+                            color = PureWhite,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (studentProfile.isStudentVerified) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = BrandGold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, BrandGold.copy(alpha = 0.55f)),
+                                modifier = Modifier.clickable(onClick = onOpenStudentDiscount)
+                            ) {
+                                Text(
+                                    text = "🎓 -20% Estudiante",
+                                    color = BrandGold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 26.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         HomeQuickOption(
                             icon = Icons.Default.DirectionsCar,
                             accentColor = BrandEmerald,
                             label = "Viaje",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.width(74.dp),
                             testTag = "home_option_trip",
                             onClick = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
+                        )
+                        HomeQuickOption(
+                            icon = Icons.Default.School,
+                            accentColor = BrandGold,
+                            label = "Estudiantes",
+                            badgeText = if (studentProfile.isStudentVerified) "✓ -20%" else "-20%",
+                            isHighlighted = studentProfile.isStudentVerified,
+                            modifier = Modifier.width(78.dp),
+                            testTag = "home_option_students",
+                            onClick = onOpenStudentDiscount
                         )
                         HomeQuickOption(
                             icon = Icons.Default.AccessibleForward,
                             accentColor = BrandSky,
                             label = "Personas",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.width(74.dp),
                             testTag = "home_option_seniors",
                             onClick = {
                                 onOpenPassengerMap(
@@ -719,7 +823,7 @@ private fun HomeTabContent(
                             icon = Icons.Default.Inventory2,
                             accentColor = BrandBlue,
                             label = "Envíos",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.width(74.dp),
                             testTag = "home_option_delivery",
                             onClick = { onOpenPassengerMap(ServiceMode.DELIVERY, "") }
                         )
@@ -727,7 +831,7 @@ private fun HomeTabContent(
                             icon = Icons.Default.EventAvailable,
                             accentColor = BrandSkyTint,
                             label = "Reserva",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.width(74.dp),
                             testTag = "home_option_reserve",
                             onClick = onOpenSchedule
                         )
@@ -1071,6 +1175,8 @@ private fun HomeQuickOption(
     icon: ImageVector,
     accentColor: Color,
     label: String,
+    badgeText: String? = null,
+    isHighlighted: Boolean = false,
     modifier: Modifier = Modifier,
     testTag: String,
     onClick: () -> Unit
@@ -1081,38 +1187,72 @@ private fun HomeQuickOption(
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Slate800),
-            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.3f)),
+        Box(
             modifier = Modifier
                 .size(72.dp)
-                .padding(bottom = 8.dp)
+                .padding(bottom = 6.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = accentColor,
-                    modifier = Modifier.size(28.dp)
-                )
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isHighlighted) accentColor.copy(alpha = 0.14f) else Slate800
+                ),
+                border = BorderStroke(
+                    width = if (isHighlighted) 1.5.dp else 1.dp,
+                    color = accentColor.copy(alpha = if (isHighlighted) 0.75f else 0.35f)
+                ),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = accentColor,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = accentColor,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 2.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        color = Slate950,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
         Text(
             text = label,
-            color = PureWhite,
-            fontSize = 13.sp,
+            color = if (isHighlighted) accentColor else PureWhite,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
 private fun ServicesTabContent(
+    studentProfile: StudentProfileState,
     onOpenPassengerMap: (ServiceMode, String) -> Unit,
     onOpenEatsMarketplace: (String, String) -> Unit,
-    onOpenSchedule: () -> Unit
+    onOpenSchedule: () -> Unit,
+    onOpenStudentDiscount: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1134,31 +1274,79 @@ private fun ServicesTabContent(
             modifier = Modifier.padding(bottom = 6.dp)
         )
         Text(
-            text = "Elige el servicio ideal para ti hoy",
+            text = "Elige tu transporte ideal en Felipe Carrillo Puerto",
             color = Slate400,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = 20.dp)
+            modifier = Modifier.padding(bottom = 18.dp)
         )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ServiceOptionCard(
                 icon = Icons.Default.DirectionsCar,
                 accentColor = BrandEmerald,
-                title = "Viaje Local",
+                title = "Estándar\nAuto",
                 modifier = Modifier.weight(1f),
                 testTag = "service_trip_card",
                 onClick = { onOpenPassengerMap(ServiceMode.STANDARD, "") }
             )
             ServiceOptionCard(
+                icon = Icons.Default.AirlineSeatReclineExtra,
+                accentColor = BrandBlue,
+                title = "Confort\nAuto A/C",
+                modifier = Modifier.weight(1f),
+                testTag = "service_comfort_card",
+                onClick = { onOpenPassengerMap(ServiceMode.COMFORT, "") }
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ServiceOptionCard(
+                icon = Icons.Default.ElectricRickshaw,
+                accentColor = BrandAmber,
+                title = "Económico\nMototaxi",
+                modifier = Modifier.weight(1f),
+                testTag = "service_mototaxi_card",
+                onClick = { onOpenPassengerMap(ServiceMode.ECONOMY_MOTOTAXI, "") }
+            )
+            ServiceOptionCard(
+                icon = Icons.Default.Bolt,
+                accentColor = BrandGold,
+                title = "Flash\nMoto rápida",
+                modifier = Modifier.weight(1f),
+                testTag = "service_flash_card",
+                onClick = { onOpenPassengerMap(ServiceMode.FLASH_MOTO, "") }
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ServiceOptionCard(
+                icon = Icons.Default.School,
+                accentColor = BrandGold,
+                title = if (studentProfile.isStudentVerified) "Estudiantes\n✓ -20%" else "Estudiantes\n-20%",
+                modifier = Modifier.weight(1f),
+                testTag = "service_students_card",
+                onClick = onOpenStudentDiscount
+            )
+            ServiceOptionCard(
                 icon = Icons.Default.AccessibleForward,
                 accentColor = BrandSky,
-                title = "Personas Mayores",
+                title = "Personas\nMayores",
                 modifier = Modifier.weight(1f),
                 testTag = "service_seniors_card",
                 onClick = {
@@ -1372,12 +1560,24 @@ private fun ScheduleRideDialog(
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     ServiceMode.entries.forEach { mode ->
                         FilterChip(
                             selected = selectedMode == mode,
                             onClick = { selectedMode = mode },
-                            label = { Text(mode.label, fontSize = 11.sp) },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = Slate800,
                                 labelColor = Slate300,
@@ -1429,3 +1629,224 @@ private fun ScheduleRideDialog(
         }
     )
 }
+
+@Composable
+private fun StudentDiscountDialog(
+    studentProfile: StudentProfileState,
+    onSave: (Boolean, String) -> Unit,
+    onSaveAndRequestRide: (Boolean, String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var enabled by rememberSaveable { mutableStateOf(studentProfile.isStudentVerified) }
+    var schoolName by rememberSaveable {
+        mutableStateOf(studentProfile.schoolName.ifBlank { "TecNM Carrillo Puerto" })
+    }
+    val schools = listOf(
+        "TecNM Carrillo Puerto",
+        "CBTis 72",
+        "CONALEP FCP",
+        "UQROO / Preparatoria"
+    )
+
+    val dialogFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = Slate950,
+        unfocusedContainerColor = Slate950,
+        focusedTextColor = PureWhite,
+        unfocusedTextColor = PureWhite,
+        focusedBorderColor = BrandGold,
+        unfocusedBorderColor = Slate700,
+        focusedLabelColor = BrandGold,
+        unfocusedLabelColor = Slate400,
+        cursorColor = BrandGold
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true),
+        containerColor = Slate900,
+        titleContentColor = PureWhite,
+        textContentColor = Slate300,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(BrandGold.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.School,
+                        contentDescription = null,
+                        tint = BrandGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "Tarifa Estudiantes",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp
+                    )
+                    Text(
+                        text = "20% de descuento en tus traslados",
+                        color = BrandGold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (enabled) BrandGold.copy(alpha = 0.14f) else Slate800,
+                    border = BorderStroke(
+                        1.dp,
+                        if (enabled) BrandGold.copy(alpha = 0.6f) else Slate700
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { enabled = !enabled }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (enabled) "Descuento estudiantil activo (-20%)" else "Activar descuento (-20%)",
+                                color = PureWhite,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Aplica en Mototaxi, Flash, Estándar y Confort",
+                                color = Slate400,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { enabled = it },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Slate950,
+                                checkedTrackColor = BrandGold,
+                                uncheckedThumbColor = Slate400,
+                                uncheckedTrackColor = Slate700
+                            ),
+                            modifier = Modifier.testTag("student_discount_dialog_switch")
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Selecciona tu plantel:",
+                    color = Slate300,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    schools.forEach { campus ->
+                        FilterChip(
+                            selected = schoolName == campus,
+                            onClick = {
+                                schoolName = campus
+                                enabled = true
+                            },
+                            label = {
+                                Text(
+                                    text = campus,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Slate800,
+                                labelColor = Slate300,
+                                selectedContainerColor = BrandGold,
+                                selectedLabelColor = Slate950
+                            )
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = schoolName,
+                    onValueChange = { schoolName = it },
+                    label = { Text("Plantel / Universidad / Preparatoria") },
+                    singleLine = true,
+                    colors = dialogFieldColors,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Slate800,
+                    border = BorderStroke(1.dp, Slate700),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Tarifas mínimas con tu credencial vigente:",
+                            color = BrandSkyTint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "• Mototaxi Económico: desde $${ViaKaabValidation.minFareMxnFor(ServiceMode.ECONOMY_MOTOTAXI, enabled)} MXN",
+                            color = Slate300,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "• Moto Flash: desde $${ViaKaabValidation.minFareMxnFor(ServiceMode.FLASH_MOTO, enabled)} MXN",
+                            color = Slate300,
+                            fontSize = 11.sp
+                        )
+                        Text(
+                            text = "• Auto Estándar: desde $${ViaKaabValidation.minFareMxnFor(ServiceMode.STANDARD, enabled)} MXN",
+                            color = Slate300,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSaveAndRequestRide(enabled, schoolName.trim()) },
+                modifier = Modifier.testTag("student_discount_apply_ride_button")
+            ) {
+                Text("Aplicar y pedir", color = BrandGold, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cerrar", color = Slate400)
+                }
+                TextButton(onClick = { onSave(enabled, schoolName.trim()) }) {
+                    Text("Guardar", color = BrandEmerald, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    )
+}
+

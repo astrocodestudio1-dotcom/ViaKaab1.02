@@ -50,6 +50,8 @@ import kotlin.random.Random
 
 data class PassengerMapUiState(
     val selectedMode: ServiceMode = ServiceMode.STANDARD,
+    val isStudentDiscountActive: Boolean = false,
+    val studentSchoolName: String = "",
     val pickupText: String = "",
     val isUsingRealTimeLocation: Boolean = true,
     val hasGpsFix: Boolean = false,
@@ -368,6 +370,27 @@ class MapViewModel(
             }
         }
         viewModelScope.launch {
+            sessionRepository.studentProfile.collect { student ->
+                _passengerState.update { state ->
+                    val updatedSuggested = state.estimatedDistanceKm?.let {
+                        mapsRepository.suggestFareMxn(it, state.selectedMode, student.isStudentVerified)
+                    }
+                    val autoUpdateOffer = state.fareOfferText.isBlank() ||
+                        state.fareOfferText == state.suggestedFareMxn?.toString()
+                    state.copy(
+                        isStudentDiscountActive = student.isStudentVerified,
+                        studentSchoolName = student.schoolName,
+                        suggestedFareMxn = updatedSuggested,
+                        fareOfferText = if (autoUpdateOffer && updatedSuggested != null) {
+                            updatedSuggested.toString()
+                        } else {
+                            state.fareOfferText
+                        }
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             while (true) {
                 delay(1000L)
                 tickDriverAutoFeed()
@@ -376,20 +399,40 @@ class MapViewModel(
         refreshDriverPreviewRoute()
     }
 
+    fun suggestFareFor(distanceKm: Double, mode: ServiceMode, isStudentDiscount: Boolean = _passengerState.value.isStudentDiscountActive): Int =
+        mapsRepository.suggestFareMxn(distanceKm, mode, isStudentDiscount)
+
+    fun estimateEtaFor(distanceKm: Double, baseTrafficSeconds: Int?, mode: ServiceMode): Int =
+        mapsRepository.estimateEtaMinutes(distanceKm, baseTrafficSeconds, mode)
+
     fun applyEntryContext(
         mode: ServiceMode,
         assistanceNote: String = "",
         initialDestinationQuery: String = ""
     ) {
+        val studentActive = sessionRepository.studentProfile.value.isStudentVerified
+        val school = sessionRepository.studentProfile.value.schoolName
         _passengerState.update { state ->
+            val updatedSuggested = state.estimatedDistanceKm?.let {
+                mapsRepository.suggestFareMxn(it, mode, studentActive)
+            }
+            val autoUpdateOffer = state.fareOfferText.isBlank() ||
+                state.fareOfferText == state.suggestedFareMxn?.toString()
             state.copy(
                 selectedMode = mode,
+                isStudentDiscountActive = studentActive,
+                studentSchoolName = school,
                 assistanceNote = if (assistanceNote.isNotBlank() || state.activeLiveTrip == null) {
                     assistanceNote
                 } else {
                     state.assistanceNote
                 },
-                suggestedFareMxn = state.estimatedDistanceKm?.let { mapsRepository.suggestFareMxn(it, mode) }
+                suggestedFareMxn = updatedSuggested,
+                fareOfferText = if (autoUpdateOffer && updatedSuggested != null) {
+                    updatedSuggested.toString()
+                } else {
+                    state.fareOfferText
+                }
             )
         }
         if (initialDestinationQuery.isNotBlank()) {
@@ -413,16 +456,55 @@ class MapViewModel(
         _isTrafficEnabled.update { !it }
     }
 
-    fun setServiceMode(mode: ServiceMode) {
-        val message = when (mode) {
-            ServiceMode.DELIVERY -> "Modo: Entrega y Reparto de Paquetes seleccionado"
-            ServiceMode.INTERCITY -> "Modo: Viaje Ciudad a Ciudad seleccionado"
-            ServiceMode.STANDARD -> "Modo: Viaje Estándar seleccionado"
-        }
+    fun toggleStudentDiscount() {
+        val current = sessionRepository.studentProfile.value
+        val nextEnabled = !current.isStudentVerified
+        sessionRepository.updateStudentDiscount(nextEnabled, current.schoolName)
         _passengerState.update { state ->
             state.copy(
+                toastMessage = if (nextEnabled) {
+                    "Descuento Estudiantil -20% aplicado a tu viaje"
+                } else {
+                    "Descuento Estudiantil desactivado"
+                }
+            )
+        }
+    }
+
+    fun adjustFareOffer(deltaMxn: Int) {
+        _passengerState.update { state ->
+            val minFare = ViaKaabValidation.minFareMxnFor(state.selectedMode, state.isStudentDiscountActive)
+            val base = state.fareOfferText.trim().toIntOrNull()
+                ?: state.suggestedFareMxn
+                ?: minFare
+            val updated = (base + deltaMxn).coerceIn(minFare, ViaKaabValidation.MAX_FARE_MXN)
+            state.copy(fareOfferText = updated.toString())
+        }
+    }
+
+    fun setServiceMode(mode: ServiceMode) {
+        val message = when (mode) {
+            ServiceMode.STANDARD -> "Estándar (Auto) seleccionado"
+            ServiceMode.COMFORT -> "Confort (Auto A/C) seleccionado"
+            ServiceMode.ECONOMY_MOTOTAXI -> "Económico (Mototaxi) seleccionado"
+            ServiceMode.FLASH_MOTO -> "Flash (Moto rápida) seleccionado"
+            ServiceMode.DELIVERY -> "Modo: Entrega y Reparto de Paquetes seleccionado"
+            ServiceMode.INTERCITY -> "Modo: Viaje Ciudad a Ciudad seleccionado"
+        }
+        _passengerState.update { state ->
+            val newSuggested = state.estimatedDistanceKm?.let {
+                mapsRepository.suggestFareMxn(it, mode, state.isStudentDiscountActive)
+            }
+            val shouldReplaceOffer = state.fareOfferText.isBlank() ||
+                state.fareOfferText == state.suggestedFareMxn?.toString()
+            state.copy(
                 selectedMode = mode,
-                suggestedFareMxn = state.estimatedDistanceKm?.let { mapsRepository.suggestFareMxn(it, mode) },
+                suggestedFareMxn = newSuggested,
+                fareOfferText = if (shouldReplaceOffer && newSuggested != null) {
+                    newSuggested.toString()
+                } else {
+                    state.fareOfferText
+                },
                 toastMessage = message
             )
         }
@@ -435,7 +517,7 @@ class MapViewModel(
             val dest = state.destinationLatLng
             destToRoute = dest
             val distKm = dest?.let { mapsRepository.calculateDistanceKm(location.latLng, it) }
-            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode, state.isStudentDiscountActive) }
             state.copy(
                 isUsingRealTimeLocation = false,
                 customPickupLatLng = location.latLng,
@@ -506,7 +588,7 @@ class MapViewModel(
                             val dest = state.destinationLatLng
                             destToRoute = dest
                             val distKm = dest?.let { mapsRepository.calculateDistanceKm(resolvedPickup, it) }
-                            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+                            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode, state.isStudentDiscountActive) }
                             state.copy(
                                 customPickupLatLng = resolvedPickup,
                                 locationState = LocationState.SelectedReference(
@@ -553,7 +635,7 @@ class MapViewModel(
                     val dest = state.destinationLatLng
                     destToRoute = dest
                     val distKm = dest?.let { mapsRepository.calculateDistanceKm(resolved, it) }
-                    val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+                    val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode, state.isStudentDiscountActive) }
                     state.copy(
                         isUsingRealTimeLocation = false,
                         customPickupLatLng = resolved,
@@ -609,7 +691,7 @@ class MapViewModel(
             val dest = state.destinationLatLng
             destToRoute = dest
             val distKm = dest?.let { mapsRepository.calculateDistanceKm(current, it) }
-            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) }
+            val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, state.selectedMode, state.isStudentDiscountActive) }
             state.copy(
                 isUsingRealTimeLocation = true,
                 customPickupLatLng = null,
@@ -680,7 +762,13 @@ class MapViewModel(
                         val destLatLng = LatLng(result.lat, result.lng)
                         val origin = _passengerState.value.effectivePickupLatLng
                         val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
-                        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+                        val suggested = distKm?.let {
+                            mapsRepository.suggestFareMxn(
+                                it,
+                                _passengerState.value.selectedMode,
+                                _passengerState.value.isStudentDiscountActive
+                            )
+                        }
                         _passengerState.update {
                             it.copy(
                                 destinationLatLng = destLatLng,
@@ -745,7 +833,13 @@ class MapViewModel(
                 val destLatLng = LatLng(result.lat, result.lng)
                 val origin = _passengerState.value.effectivePickupLatLng
                 val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
-                val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+                val suggested = distKm?.let {
+                    mapsRepository.suggestFareMxn(
+                        it,
+                        _passengerState.value.selectedMode,
+                        _passengerState.value.isStudentDiscountActive
+                    )
+                }
                 _passengerState.update {
                     it.copy(
                         destinationText = result.formattedAddress,
@@ -835,7 +929,13 @@ class MapViewModel(
         val origin = _passengerState.value.effectivePickupLatLng
         val destLatLng = place.latLng
         val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
-        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+        val suggested = distKm?.let {
+            mapsRepository.suggestFareMxn(
+                it,
+                _passengerState.value.selectedMode,
+                _passengerState.value.isStudentDiscountActive
+            )
+        }
         _passengerState.update {
             it.copy(
                 destinationText = place.name,
@@ -862,7 +962,13 @@ class MapViewModel(
         geocodeJob?.cancel()
         val origin = _passengerState.value.effectivePickupLatLng
         val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, latLng) }
-        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+        val suggested = distKm?.let {
+            mapsRepository.suggestFareMxn(
+                it,
+                _passengerState.value.selectedMode,
+                _passengerState.value.isStudentDiscountActive
+            )
+        }
         _passengerState.update {
             it.copy(
                 destinationText = poiName,
@@ -892,7 +998,7 @@ class MapViewModel(
         val dest = state.destinationLatLng ?: return
         val anchored = anchorRouteEndpoints(selected.points, origin, dest)
         val exactDistKm = (selected.totalDistanceMeters / 1000.0).coerceAtLeast(0.1)
-        val updatedSuggested = mapsRepository.suggestFareMxn(exactDistKm, state.selectedMode)
+        val updatedSuggested = mapsRepository.suggestFareMxn(exactDistKm, state.selectedMode, state.isStudentDiscountActive)
         _passengerState.update {
             it.copy(
                 selectedRouteIndex = index,
@@ -956,7 +1062,13 @@ class MapViewModel(
         geocodeJob?.cancel()
         val origin = _passengerState.value.effectivePickupLatLng
         val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, landmark.latLng) }
-        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+        val suggested = distKm?.let {
+            mapsRepository.suggestFareMxn(
+                it,
+                _passengerState.value.selectedMode,
+                _passengerState.value.isStudentDiscountActive
+            )
+        }
         _passengerState.update {
             it.copy(
                 destinationText = landmark.query,
@@ -1089,9 +1201,9 @@ class MapViewModel(
                 locationState = nextLocationState,
                 originValidationError = if (state.isUsingRealTimeLocation) null else state.originValidationError,
                 estimatedDistanceKm = dist,
-                suggestedFareMxn = dist?.let { mapsRepository.suggestFareMxn(it, state.selectedMode) },
+                suggestedFareMxn = dist?.let { mapsRepository.suggestFareMxn(it, state.selectedMode, state.isStudentDiscountActive) },
                 fareOfferText = if (state.fareOfferText.isBlank() && dist != null) {
-                    mapsRepository.suggestFareMxn(dist, state.selectedMode).toString()
+                    mapsRepository.suggestFareMxn(dist, state.selectedMode, state.isStudentDiscountActive).toString()
                 } else {
                     state.fareOfferText
                 },
@@ -1361,7 +1473,13 @@ class MapViewModel(
         if (!ViaKaabValidation.isValidLatLng(latLng)) return
         val origin = _passengerState.value.effectivePickupLatLng
         val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, latLng) }
-        val suggested = distKm?.let { mapsRepository.suggestFareMxn(it, _passengerState.value.selectedMode) }
+        val suggested = distKm?.let {
+            mapsRepository.suggestFareMxn(
+                it,
+                _passengerState.value.selectedMode,
+                _passengerState.value.isStudentDiscountActive
+            )
+        }
         _passengerState.update {
             it.copy(
                 destinationLatLng = latLng,
@@ -1401,7 +1519,8 @@ class MapViewModel(
             _passengerState.update { it.copy(toastMessage = validationError) }
             return
         }
-        val fareCheck = ViaKaabValidation.validateFareOffer(state.fareOfferText)
+        val minFare = ViaKaabValidation.minFareMxnFor(state.selectedMode, state.isStudentDiscountActive)
+        val fareCheck = ViaKaabValidation.validateFareOffer(state.fareOfferText, minFareMxn = minFare)
         val parsedFare = when (fareCheck) {
             is ValidationResult.Valid -> fareCheck.value
             is ValidationResult.Invalid -> {
@@ -1434,6 +1553,18 @@ class MapViewModel(
         } else {
             DriverRequestCategory.PASSENGER_RIDE
         }
+        val studentNote = if (state.isStudentDiscountActive && !isDelivery) {
+            val campus = state.studentSchoolName.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            "Descuento Estudiante -20%$campus"
+        } else {
+            ""
+        }
+        val combinedNote = listOf(studentNote, state.assistanceNote).filter { it.isNotBlank() }.joinToString(" · ")
+        val serviceLabel = if (state.selectedMode.subtitle.isNotBlank() && !isDelivery) {
+            "${state.selectedMode.label} (${state.selectedMode.subtitle})"
+        } else {
+            state.selectedMode.label
+        }
         val newDriverRequest = DriverRideRequest(
             id = tripId,
             origin = originName,
@@ -1445,12 +1576,12 @@ class MapViewModel(
             startLng = safeOrigin.longitude,
             endLat = safeDest.latitude,
             endLng = safeDest.longitude,
-            serviceTypeLabel = state.selectedMode.label,
+            serviceTypeLabel = serviceLabel,
             requestCategory = reqCategory,
             orderDetails = if (isDelivery) {
                 state.packageDetailsText.ifBlank { "Envío solicitado desde mapa" }
             } else {
-                state.assistanceNote
+                combinedNote
             },
             passengerRatingLabel = "★ ${sessionRepository.passengerRating.value.displayLabel}",
             pickupCode = pickupPin,
@@ -2189,7 +2320,11 @@ class MapViewModel(
                 val anchored = anchorRouteEndpoints(primary.points, origin, destination)
                 val exactDistKm = (primary.totalDistanceMeters / 1000.0).coerceAtLeast(0.1)
                 _passengerState.update { state ->
-                    val updatedSuggested = mapsRepository.suggestFareMxn(exactDistKm, state.selectedMode)
+                    val updatedSuggested = mapsRepository.suggestFareMxn(
+                        exactDistKm,
+                        state.selectedMode,
+                        state.isStudentDiscountActive
+                    )
                     state.copy(
                         streetRoutePoints = anchored,
                         routeOptions = options,

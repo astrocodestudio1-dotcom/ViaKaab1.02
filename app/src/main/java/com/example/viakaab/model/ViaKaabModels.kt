@@ -19,11 +19,30 @@ enum class UserRole(val key: String, val displayName: String) {
 }
 
 @Serializable
-enum class ServiceMode(val label: String) {
-    STANDARD("Estándar"),
-    INTERCITY("Ciudad a Ciudad"),
-    DELIVERY("Entregas")
+enum class ServiceMode(
+    val label: String,
+    val subtitle: String = "",
+    val etaMultiplier: Double = 1.0
+) {
+    STANDARD("Estándar", "Auto", 1.0),
+    COMFORT("Confort", "Auto A/C", 1.0),
+    ECONOMY_MOTOTAXI("Económico", "Mototaxi", 1.15),
+    FLASH_MOTO("Flash", "Moto rápida", 0.72),
+    INTERCITY("Ciudad a Ciudad", "Regional", 1.0),
+    DELIVERY("Entregas", "Paquetería", 0.9);
+
+    companion object {
+        val passengerRideModes: List<ServiceMode>
+            get() = listOf(STANDARD, COMFORT, ECONOMY_MOTOTAXI, FLASH_MOTO)
+    }
 }
+
+@Serializable
+data class StudentProfileState(
+    val isStudentVerified: Boolean = false,
+    val schoolName: String = "",
+    val discountPercent: Int = 20
+)
 
 enum class PaymentMethodType(val title: String) {
     CASH("Efectivo (Pago directo)"),
@@ -276,13 +295,6 @@ data class DocumentVerificationState(
         get() = listOf(ineUploaded, licenseUploaded, faceVerified, ineScanned).count { it }
 }
 
-data class ChatMessage(
-    val id: String,
-    val isUser: Boolean,
-    val text: String,
-    val isError: Boolean = false
-)
-
 @Serializable
 data class PassengerRatingState(
     val totalStars: Int = 0,
@@ -369,6 +381,7 @@ sealed interface ViaKaabModal {
     data object LogoutConfirm : ViaKaabModal
     data object Sos : ViaKaabModal
     data object ConfirmTrip : ViaKaabModal
+    data object StudentDiscount : ViaKaabModal
     data class AcceptRequest(val requestId: String) : ViaKaabModal
     data class CounterOffer(val requestId: String) : ViaKaabModal
     data class PickupCode(val requestId: String) : ViaKaabModal
