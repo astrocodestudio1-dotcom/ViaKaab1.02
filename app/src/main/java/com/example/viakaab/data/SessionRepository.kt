@@ -2,6 +2,7 @@ package com.example.viakaab.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.viakaab.model.CodiProfile
 import com.example.viakaab.model.DocumentVerificationState
 import com.example.viakaab.model.InboxMessage
 import com.example.viakaab.model.PassengerRatingState
@@ -66,6 +67,9 @@ class SessionRepository(context: Context) {
 
     private val _studentProfile = MutableStateFlow(readStudentProfile())
     val studentProfile: StateFlow<StudentProfileState> = _studentProfile.asStateFlow()
+
+    private val _codiProfile = MutableStateFlow(readCodiProfile())
+    val codiProfile: StateFlow<CodiProfile> = _codiProfile.asStateFlow()
 
     private val _inboxMessages = MutableStateFlow(
         listOf(
@@ -137,6 +141,11 @@ class SessionRepository(context: Context) {
     private fun readSavedCard(): SavedCardInfo? {
         val raw = prefs.getString(KEY_SAVED_CARD_JSON, null) ?: return null
         return runCatching { json.decodeFromString<SavedCardInfo>(raw) }.getOrNull()
+    }
+
+    private fun readCodiProfile(): CodiProfile {
+        val raw = prefs.getString(KEY_CODI_PROFILE_JSON, null) ?: return CodiProfile()
+        return runCatching { json.decodeFromString<CodiProfile>(raw) }.getOrDefault(CodiProfile())
     }
 
     private fun readVehicleInfo(): VehicleInfo {
@@ -286,6 +295,7 @@ class SessionRepository(context: Context) {
         _passengerRating.value = PassengerRatingState()
         _walletBalanceMxn.value = 0
         _studentProfile.value = StudentProfileState()
+        _codiProfile.value = CodiProfile()
     }
 
     fun addTripRequest(origin: String, destination: String, fareMxn: String, mode: ServiceMode) {
@@ -361,6 +371,16 @@ class SessionRepository(context: Context) {
         prefs.edit().putString(KEY_SAVED_CARD_JSON, json.encodeToString(card)).apply()
         _savedCard.value = card
         selectPaymentMethod(PaymentMethodType.CARD)
+    }
+
+    fun saveCodiProfile(phoneNumber: String, bankName: String) {
+        val profile = CodiProfile(
+            phoneNumber = phoneNumber.filter { it.isDigit() }.take(10),
+            bankName = bankName.trim()
+        )
+        prefs.edit().putString(KEY_CODI_PROFILE_JSON, json.encodeToString(profile)).apply()
+        _codiProfile.value = profile
+        selectPaymentMethod(PaymentMethodType.CODI)
     }
 
     fun saveVehicleInfo(info: VehicleInfo) {
@@ -483,5 +503,6 @@ class SessionRepository(context: Context) {
         private const val KEY_PASSENGER_RATING_JSON = "passengerRatingJson"
         private const val KEY_WALLET_BALANCE_MXN = "walletBalanceMxn"
         private const val KEY_STUDENT_PROFILE_JSON = "studentProfileJson"
+        private const val KEY_CODI_PROFILE_JSON = "codiProfileJson"
     }
 }

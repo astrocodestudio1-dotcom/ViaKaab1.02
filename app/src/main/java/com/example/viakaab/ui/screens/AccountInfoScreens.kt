@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,11 +36,14 @@ import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -78,6 +83,7 @@ import com.example.viakaab.model.PaymentMethodType
 import com.example.viakaab.ui.components.dialPhoneNumber
 import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
+import com.example.viakaab.ui.theme.BrandGold
 import com.example.viakaab.ui.theme.BrandRed
 import com.example.viakaab.ui.theme.BrandSky
 import com.example.viakaab.ui.theme.BrandSkyTint
@@ -113,14 +119,20 @@ fun PaymentMethodsScreen(
     val clipboard = LocalClipboardManager.current
     val selectedPayment by viewModel.selectedPayment.collectAsStateWithLifecycle()
     val savedCard by viewModel.savedCard.collectAsStateWithLifecycle()
+    val codiProfile by viewModel.codiProfile.collectAsStateWithLifecycle()
     val walletBalanceMxn by viewModel.walletBalanceMxn.collectAsStateWithLifecycle()
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
 
     var showCardDialog by rememberSaveable { mutableStateOf(false) }
     var showSpeiDialog by rememberSaveable { mutableStateOf(false) }
+    var showCodiDialog by rememberSaveable { mutableStateOf(false) }
     var cardAlias by rememberSaveable { mutableStateOf("Tarjeta Principal") }
     var cardLast4 by rememberSaveable { mutableStateOf("") }
     var cardBrand by rememberSaveable { mutableStateOf("Visa / Mastercard") }
+    var codiPhone by rememberSaveable(codiProfile.phoneNumber) { mutableStateOf(codiProfile.phoneNumber) }
+    var codiBank by rememberSaveable(codiProfile.bankName) {
+        mutableStateOf(codiProfile.bankName.ifBlank { "BBVA" })
+    }
 
     LaunchedEffect(actionState.message) {
         actionState.message?.let {
@@ -238,6 +250,108 @@ fun PaymentMethodsScreen(
         )
     }
 
+    if (showCodiDialog) {
+        val codiBanks = listOf("BBVA", "Santander", "Banorte", "Citibanamex", "Nu / Otro")
+        AlertDialog(
+            onDismissRequest = { showCodiDialog = false },
+            containerColor = Slate900,
+            titleContentColor = PureWhite,
+            textContentColor = Slate300,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.QrCode2,
+                        contentDescription = null,
+                        tint = BrandGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("CoDi® (Cobro Digital)", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Paga al finalizar tu viaje escaneando el QR CoDi® del conductor desde tu app bancaria en México sin comisiones.",
+                        fontSize = 13.sp,
+                        color = Slate300
+                    )
+                    Text(
+                        text = "Tu banco (opcional):",
+                        fontSize = 12.sp,
+                        color = BrandSkyTint,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        codiBanks.forEach { bank ->
+                            FilterChip(
+                                selected = codiBank == bank,
+                                onClick = { codiBank = bank },
+                                label = { Text(bank, fontSize = 11.sp, maxLines = 1, softWrap = false) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Slate800,
+                                    labelColor = Slate300,
+                                    selectedContainerColor = BrandGold,
+                                    selectedLabelColor = Slate950
+                                )
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = codiPhone,
+                        onValueChange = { input ->
+                            codiPhone = input.filter { it.isDigit() }.take(10)
+                        },
+                        label = { Text("Celular vinculado a CoDi (10 dígitos, opcional)") },
+                        singleLine = true,
+                        colors = darkAccountFieldColors(),
+                        shape = RoundedCornerShape(12.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Slate800,
+                        border = BorderStroke(1.dp, Slate700),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Nota: El cobro se confirma directamente desde tu app bancaria mexicana vía QR CoDi / Banxico al momento de pagar.",
+                            fontSize = 11.sp,
+                            color = Slate400,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (codiPhone.isNotEmpty() && codiPhone.length != 10) {
+                            Toast.makeText(context, "Ingresa 10 dígitos o déjalo vacío para QR directo", Toast.LENGTH_SHORT).show()
+                        } else {
+                            viewModel.saveCodiProfile(codiPhone, codiBank)
+                            showCodiDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("activate_codi_button")
+                ) {
+                    Text("Activar CoDi®", color = BrandGold, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCodiDialog = false }) {
+                    Text("Cancelar", color = Slate400)
+                }
+            }
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -345,6 +459,21 @@ fun PaymentMethodsScreen(
                 badgeColor = if (selectedPayment == PaymentMethodType.SPEI) BrandEmerald else BrandSkyTint,
                 isActive = selectedPayment == PaymentMethodType.SPEI,
                 onClick = { showSpeiDialog = true }
+            )
+
+            val codiTitle = if (codiProfile.phoneNumber.length == 10) {
+                "CoDi® · ${codiProfile.bankName.ifBlank { "QR" }} (${codiProfile.phoneNumber.takeLast(4)})"
+            } else {
+                "CoDi® (Cobro Digital QR)"
+            }
+            PaymentMethodRowCard(
+                icon = Icons.Default.QrCode2,
+                iconTint = BrandGold,
+                title = codiTitle,
+                badgeText = if (selectedPayment == PaymentMethodType.CODI) "Activo ✓" else "+ Configurar",
+                badgeColor = if (selectedPayment == PaymentMethodType.CODI) BrandEmerald else BrandGold,
+                isActive = selectedPayment == PaymentMethodType.CODI,
+                onClick = { showCodiDialog = true }
             )
         }
     }
@@ -461,7 +590,7 @@ fun SupportScreen(
 
     val faqs = listOf(
         "¿Cómo cambio mi método de pago?" to
-            "Entra a Cuenta ➔ Billetera o Perfil ➔ Métodos de pago y elige entre Efectivo, Tarjeta o Transferencia SPEI.",
+            "Entra a Cuenta ➔ Billetera o Perfil ➔ Métodos de pago y elige entre Efectivo, Tarjeta, Transferencia SPEI o CoDi® (QR sin comisiones).",
         "¿Qué hago si olvidé un objeto en el viaje?" to
             "Contáctanos de inmediato por correo a soporte@viakaab.com o llama al $supportPhone con la hora y ruta de tu viaje.",
         "¿Cómo cambio mi rol a Conductor o Repartidor?" to

@@ -217,5 +217,6 @@ class ViaKaabCoreValidationTest {
         assertEquals(20, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.STANDARD, true))
         assertEquals(28, ViaKaabValidation.minFareMxnFor(com.example.viakaab.model.ServiceMode.COMFORT, true))
         assertEquals(40, ViaKaabValidation.applyStudentDiscount(50))
+        assertTrue(com.example.viakaab.model.PaymentMethodType.entries.contains(com.example.viakaab.model.PaymentMethodType.CODI))
     }
 }

@@ -39,6 +39,7 @@ class MainAppViewModel(
     val passengerRating = sessionRepository.passengerRating
     val walletBalanceMxn = sessionRepository.walletBalanceMxn
     val studentProfile = sessionRepository.studentProfile
+    val codiProfile = sessionRepository.codiProfile
 
     private val _actionState = MutableStateFlow(ProfileActionState())
     val actionState: StateFlow<ProfileActionState> = _actionState.asStateFlow()
@@ -142,6 +143,7 @@ class MainAppViewModel(
             PaymentMethodType.CASH -> "Efectivo seleccionado como método de pago predeterminado"
             PaymentMethodType.CARD -> "Tarjeta seleccionada como método predeterminado"
             PaymentMethodType.SPEI -> "Transferencia SPEI seleccionada"
+            PaymentMethodType.CODI -> "CoDi® seleccionado como método de pago predeterminado"
         }
         _actionState.update { it.copy(message = msg) }
     }
@@ -150,6 +152,15 @@ class MainAppViewModel(
         sessionRepository.saveMaskedCard(alias, last4, brandLabel)
         _actionState.update {
             it.copy(message = "Tarjeta $brandLabel •••• $last4 guardada como predeterminada")
+        }
+    }
+
+    fun saveCodiProfile(phoneNumber: String, bankName: String) {
+        sessionRepository.saveCodiProfile(phoneNumber, bankName)
+        val cleanPhone = phoneNumber.filter { it.isDigit() }.take(10)
+        val label = if (cleanPhone.length == 10) " ($cleanPhone)" else " (Pago QR en viaje)"
+        _actionState.update {
+            it.copy(message = "CoDi® activado como método de pago$label")
         }
     }
 

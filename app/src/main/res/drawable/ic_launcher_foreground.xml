@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/viakaab_launcher_fg_1795613171860"
+        android:drawable="@drawable/viakaab_launcher_logo_fg"
         android:gravity="center" />
 </layer-list>

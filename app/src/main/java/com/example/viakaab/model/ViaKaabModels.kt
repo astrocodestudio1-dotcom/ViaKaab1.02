@@ -47,8 +47,15 @@ data class StudentProfileState(
 enum class PaymentMethodType(val title: String) {
     CASH("Efectivo (Pago directo)"),
     CARD("Tarjeta de Crédito / Débito"),
-    SPEI("Transferencia Bancaria SPEI")
+    SPEI("Transferencia Bancaria SPEI"),
+    CODI("CoDi® (Cobro Digital QR)")
 }
+
+@Serializable
+data class CodiProfile(
+    val phoneNumber: String = "",
+    val bankName: String = ""
+)
 
 enum class DriverTripStage {
     OFFER_AVAILABLE,

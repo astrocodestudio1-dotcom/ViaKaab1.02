@@ -174,6 +174,7 @@ fun PassengerMapScreen(
     val context = LocalContext.current
     val uiState by mapViewModel.passengerState.collectAsStateWithLifecycle()
     val globalState by mapViewModel.appStore.state.collectAsStateWithLifecycle()
+    val selectedPayment by mapViewModel.selectedPayment.collectAsStateWithLifecycle()
     val onlineUnits by mapViewModel.onlineUnits.collectAsStateWithLifecycle()
     val mapLayerMode by mapViewModel.mapLayerMode.collectAsStateWithLifecycle()
     val isTrafficEnabled by mapViewModel.isTrafficEnabled.collectAsStateWithLifecycle()
@@ -398,6 +399,12 @@ fun PassengerMapScreen(
                         ) {
                             Column {
                                 Text("Tu oferta de tarifa", color = Slate300, fontSize = 13.sp)
+                                Text(
+                                    text = "Pago: ${selectedPayment.title}",
+                                    color = BrandSkyTint,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 if (uiState.isStudentDiscountActive && uiState.selectedMode != ServiceMode.DELIVERY) {
                                     Text(
                                         text = "Incluye -20% Tarifa Estudiante",

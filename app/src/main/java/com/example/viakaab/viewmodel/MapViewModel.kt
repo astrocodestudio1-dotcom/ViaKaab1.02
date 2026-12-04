@@ -309,6 +309,7 @@ class MapViewModel(
 ) : ViewModel() {
 
     val session = sessionRepository.session
+    val selectedPayment = sessionRepository.selectedPayment
     val supportPhone = sessionRepository.supportPhone
     val trustedContactPhone = sessionRepository.trustedContactPhone
     val walletBalanceMxn = sessionRepository.walletBalanceMxn

@@ -503,7 +503,7 @@ fun ProfileScreen(
                 icon = Icons.Filled.CreditCard,
                 iconTint = BrandEmerald,
                 title = "Métodos de pago",
-                subtitle = "Efectivo, Tarjeta, Transferencia SPEI",
+                subtitle = "Efectivo, Tarjeta, SPEI y CoDi®",
                 onClick = onOpenPaymentMethods,
                 modifier = Modifier.padding(bottom = 12.dp)
             )
