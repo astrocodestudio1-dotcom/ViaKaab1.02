@@ -192,7 +192,7 @@ class MapViewModel(
     private val _onlineUnits = MutableStateFlow<List<OnlineMapUnit>>(emptyList())
     val onlineUnits: StateFlow<List<OnlineMapUnit>> = _onlineUnits.asStateFlow()
 
-    private val _mapLayerMode = MutableStateFlow(GoogleMapLayerMode.DARK_NOCTURNE)
+    private val _mapLayerMode = MutableStateFlow(GoogleMapLayerMode.STANDARD)
     val mapLayerMode: StateFlow<GoogleMapLayerMode> = _mapLayerMode.asStateFlow()
 
     private val _isTrafficEnabled = MutableStateFlow(false)

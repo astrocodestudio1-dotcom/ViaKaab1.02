@@ -162,13 +162,15 @@ class ViaKaabCoreValidationTest {
 
     @Test
     fun `google map layer mode cycles cleanly across all map types`() {
-        var mode = GoogleMapLayerMode.DARK_NOCTURNE
+        assertFalse(GoogleMapLayerMode.entries.any { it.name == "DARK_NOCTURNE" })
+        assertEquals("Normal", GoogleMapLayerMode.STANDARD.label)
+        var mode = GoogleMapLayerMode.STANDARD
         val visited = mutableListOf(mode)
         repeat(GoogleMapLayerMode.entries.size) {
             mode = mode.next()
             visited.add(mode)
         }
-        assertEquals(GoogleMapLayerMode.DARK_NOCTURNE, visited.last())
+        assertEquals(GoogleMapLayerMode.STANDARD, visited.last())
         assertEquals(GoogleMapLayerMode.entries.size, visited.dropLast(1).distinct().size)
     }
 

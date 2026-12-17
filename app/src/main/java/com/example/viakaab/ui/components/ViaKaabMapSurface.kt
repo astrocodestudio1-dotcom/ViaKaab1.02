@@ -70,8 +70,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -80,7 +78,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -134,7 +131,6 @@ import com.google.android.gms.maps.model.CircleOptions
 import com.google.android.gms.maps.model.JointType
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
-import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.android.gms.maps.model.Marker
 import com.google.android.gms.maps.model.MarkerOptions
 import com.google.android.gms.maps.model.Polyline
@@ -162,26 +158,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-
-private const val UBER_DARK_MAP_STYLE_JSON = """
-[
-  {"elementType":"geometry","stylers":[{"color":"#0f172a"}]},
-  {"elementType":"labels.icon","stylers":[{"visibility":"off"}]},
-  {"elementType":"labels.text.fill","stylers":[{"color":"#64748b"}]},
-  {"elementType":"labels.text.stroke","stylers":[{"color":"#0f172a"}]},
-  {"featureType":"administrative","elementType":"geometry","stylers":[{"color":"#1e293b"}]},
-  {"featureType":"poi","elementType":"geometry","stylers":[{"color":"#131c31"}]},
-  {"featureType":"poi.park","elementType":"geometry","stylers":[{"color":"#0d2622"}]},
-  {"featureType":"road","elementType":"geometry.fill","stylers":[{"color":"#1e293b"}]},
-  {"featureType":"road","elementType":"geometry.stroke","stylers":[{"color":"#0b1120"}]},
-  {"featureType":"road.arterial","elementType":"geometry.fill","stylers":[{"color":"#283548"}]},
-  {"featureType":"road.highway","elementType":"geometry.fill","stylers":[{"color":"#334155"}]},
-  {"featureType":"road.highway","elementType":"geometry.stroke","stylers":[{"color":"#1e293b"}]},
-  {"featureType":"road.local","elementType":"labels.text.fill","stylers":[{"color":"#475569"}]},
-  {"featureType":"transit","elementType":"geometry","stylers":[{"color":"#1e293b"}]},
-  {"featureType":"water","elementType":"geometry","stylers":[{"color":"#07101f"}]}
-]
-"""
 
 fun hasConfiguredGoogleMapsKey(context: Context? = null): Boolean {
     fun isValidKey(raw: String?): Boolean {
@@ -769,7 +745,7 @@ fun ViaKaabInteractiveMap(
     badgeTopPaddingDp: Dp = 18.dp,
     showTopStatusPill: Boolean = true,
     recenterTrigger: Int = 0,
-    mapLayerMode: GoogleMapLayerMode = GoogleMapLayerMode.DARK_NOCTURNE,
+    mapLayerMode: GoogleMapLayerMode = GoogleMapLayerMode.STANDARD,
     isTrafficEnabled: Boolean = true,
     alternativeRoutes: List<List<LatLng>> = emptyList(),
     onSelectAlternativeRoute: ((Int) -> Unit)? = null,
@@ -785,7 +761,6 @@ fun ViaKaabInteractiveMap(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val useGoogleMaps = remember(context) { hasConfiguredGoogleMapsKey(context) }
     val defaultCameraCenter = remember { VerifiedLocationCatalog.mapCenterFcp.latLng }
 
@@ -867,36 +842,15 @@ fun ViaKaabInteractiveMap(
         var lastFramedDest by remember { mutableStateOf<LatLng?>(null) }
         var lastFramedRouteCount by remember { mutableIntStateOf(0) }
 
-        LaunchedEffect(googleMapRef, mapLayerMode, isTrafficEnabled, isDarkSurface) {
+        LaunchedEffect(googleMapRef, mapLayerMode, isTrafficEnabled) {
             val gMap = googleMapRef ?: return@LaunchedEffect
-            when (mapLayerMode) {
-                GoogleMapLayerMode.DARK_NOCTURNE -> {
-                    gMap.mapType = GoogleMap.MAP_TYPE_NORMAL
-                    runCatching {
-                        if (isDarkSurface) {
-                            gMap.setMapStyle(MapStyleOptions(UBER_DARK_MAP_STYLE_JSON))
-                        } else {
-                            gMap.setMapStyle(null)
-                        }
-                    }
-                }
-                GoogleMapLayerMode.STANDARD -> {
-                    gMap.mapType = GoogleMap.MAP_TYPE_NORMAL
-                    runCatching { gMap.setMapStyle(null) }
-                }
-                GoogleMapLayerMode.SATELLITE -> {
-                    gMap.mapType = GoogleMap.MAP_TYPE_SATELLITE
-                    runCatching { gMap.setMapStyle(null) }
-                }
-                GoogleMapLayerMode.HYBRID -> {
-                    gMap.mapType = GoogleMap.MAP_TYPE_HYBRID
-                    runCatching { gMap.setMapStyle(null) }
-                }
-                GoogleMapLayerMode.TERRAIN -> {
-                    gMap.mapType = GoogleMap.MAP_TYPE_TERRAIN
-                    runCatching { gMap.setMapStyle(null) }
-                }
+            gMap.mapType = when (mapLayerMode) {
+                GoogleMapLayerMode.STANDARD -> GoogleMap.MAP_TYPE_NORMAL
+                GoogleMapLayerMode.SATELLITE -> GoogleMap.MAP_TYPE_SATELLITE
+                GoogleMapLayerMode.HYBRID -> GoogleMap.MAP_TYPE_HYBRID
+                GoogleMapLayerMode.TERRAIN -> GoogleMap.MAP_TYPE_TERRAIN
             }
+            runCatching { gMap.setMapStyle(null) }
             gMap.isTrafficEnabled = isTrafficEnabled
         }
 
@@ -1308,9 +1262,8 @@ fun ViaKaabInteractiveMap(
                 factory = {
                     mapView.apply {
                         getMapAsync { gMap ->
-                            runCatching {
-                                gMap.setMapStyle(MapStyleOptions(UBER_DARK_MAP_STYLE_JSON))
-                            }
+                            gMap.mapType = GoogleMap.MAP_TYPE_NORMAL
+                            runCatching { gMap.setMapStyle(null) }
                             gMap.isBuildingsEnabled = true
                             gMap.isIndoorEnabled = true
                             gMap.isTrafficEnabled = isTrafficEnabled
@@ -1402,7 +1355,7 @@ fun ViaKaabInteractiveMap(
             onCommerceSelected = onCommerceSelected,
             onNearbyPlaceSelected = onNearbyPlaceSelected,
             onLandmarkSelected = onLandmarkSelected,
-            isDarkMapMode = isDarkSurface && mapLayerMode == GoogleMapLayerMode.DARK_NOCTURNE,
+            isDarkMapMode = false,
             effectiveUnits = effectiveUnits,
             unitTweens = unitTweens,
             driverLabel = driverLabel,
@@ -1595,18 +1548,6 @@ private object MapTileRepository {
     private val memoryCache = LruCache<String, CachedMapTile>(96)
     private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
     private val recentFailureAtMs = ConcurrentHashMap<String, Long>()
-
-    // Luminance-based Google Maps Night palette (#1D252D land, #252F34 parks, crisp #CDD3DB street labels — zero purple blobs)
-    val osmDarkColorFilter: ColorFilter = ColorFilter.colorMatrix(
-        ColorMatrix(
-            floatArrayOf(
-                -0.25f, -0.49f, -0.10f, 0f, 230f,
-                -0.26f, -0.45f, -0.12f, 0f, 236f,
-                -0.24f, -0.50f, -0.09f, 0f, 244f,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-    )
 
     fun getCached(key: String): CachedMapTile? = memoryCache.get(key)
 
@@ -1930,12 +1871,7 @@ private fun InteractiveCarrilloMapCanvas(
                         drawImage(
                             image = cached.bitmap,
                             dstOffset = IntOffset(dstLeft, dstTop),
-                            dstSize = IntSize(dstW, dstH),
-                            colorFilter = if (isDarkMapMode && cached.isLightOsm) {
-                                MapTileRepository.osmDarkColorFilter
-                            } else {
-                                null
-                            }
+                            dstSize = IntSize(dstW, dstH)
                         )
                     } else {
                         drawRect(

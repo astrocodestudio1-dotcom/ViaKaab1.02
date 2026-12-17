@@ -109,8 +109,7 @@ data class StreetNavigationRoute(
 }
 
 enum class GoogleMapLayerMode(val label: String) {
-    DARK_NOCTURNE("Oscuro"),
-    STANDARD("Estándar"),
+    STANDARD("Normal"),
     SATELLITE("Satélite"),
     HYBRID("Híbrido"),
     TERRAIN("Relieve");
