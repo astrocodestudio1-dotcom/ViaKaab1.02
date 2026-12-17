@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +111,8 @@ fun EatsMarketplaceScreen(
 ) {
     val context = LocalContext.current
     val passengerState by mapViewModel.passengerState.collectAsStateWithLifecycle()
+    val allCommerces by CarrilloCommerceCatalog.commercesFlow.collectAsStateWithLifecycle()
+    val commercesError by CarrilloCommerceCatalog.errorFlow.collectAsStateWithLifecycle()
 
     var selectedCategory by rememberSaveable {
         mutableStateOf(EatsCategory.fromKey(initialCategoryKey))
@@ -119,8 +122,8 @@ fun EatsMarketplaceScreen(
     var showCheckoutDialog by rememberSaveable { mutableStateOf(false) }
 
     val cartQuantities = remember { mutableStateMapOf<String, Int>() }
-    val selectedStore = remember(selectedStoreId) {
-        CarrilloCommerceCatalog.findById(selectedStoreId)
+    val selectedStore = remember(allCommerces, selectedStoreId) {
+        allCommerces.firstOrNull { it.id == selectedStoreId }
     }
 
     val activeCartItems: List<CartItem> = remember(selectedStore, cartQuantities.toMap()) {
@@ -143,12 +146,14 @@ fun EatsMarketplaceScreen(
     }
 
     if (showCheckoutDialog && selectedStore != null) {
+        val liveGpsAddress = passengerState.pickupText
+            .removePrefix("En vivo: ")
+            .removePrefix("Referencia: ")
+            .trim()
         StoreOrderCheckoutDialog(
             commerce = selectedStore,
             cartItems = activeCartItems,
-            defaultAddress = passengerState.pickupText.removePrefix("En vivo: ").ifBlank {
-                "Centro, Felipe Carrillo Puerto"
-            },
+            defaultAddress = liveGpsAddress,
             onIncrement = { productId ->
                 cartQuantities[productId] = (cartQuantities[productId] ?: 0) + 1
             },
@@ -267,6 +272,8 @@ fun EatsMarketplaceScreen(
 
             if (selectedStore == null) {
                 StoreDirectoryContent(
+                    allCommerces = allCommerces,
+                    commercesError = commercesError,
                     selectedCategory = selectedCategory,
                     searchQuery = searchQuery,
                     onCategoryChange = { selectedCategory = it },
@@ -299,6 +306,8 @@ fun EatsMarketplaceScreen(
 
 @Composable
 private fun StoreDirectoryContent(
+    allCommerces: List<LocalCommerce>,
+    commercesError: String?,
     selectedCategory: EatsCategory,
     searchQuery: String,
     onCategoryChange: (EatsCategory) -> Unit,
@@ -306,8 +315,12 @@ private fun StoreDirectoryContent(
     onSelectStore: (LocalCommerce) -> Unit,
     onOpenCustomDeliveryMap: () -> Unit
 ) {
-    val filteredStores = remember(selectedCategory, searchQuery) {
-        val base = CarrilloCommerceCatalog.byCategory(selectedCategory)
+    val filteredStores = remember(allCommerces, selectedCategory, searchQuery) {
+        val base = if (selectedCategory == EatsCategory.ALL) {
+            allCommerces
+        } else {
+            allCommerces.filter { it.category == selectedCategory }
+        }
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) {
             base
@@ -403,27 +416,46 @@ private fun StoreDirectoryContent(
         ) {
             if (filteredStores.isEmpty()) {
                 item {
+                    val hasSearchFilter = allCommerces.isNotEmpty() && searchQuery.isNotBlank()
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = Slate800),
                         border = BorderStroke(1.dp, Slate700),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("eats_empty_commerces_card")
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Storefront,
+                                contentDescription = null,
+                                tint = BrandEmerald,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
                             Text(
-                                text = "Sin resultados para \"$searchQuery\"",
+                                text = if (hasSearchFilter) {
+                                    "Sin resultados para \"$searchQuery\""
+                                } else {
+                                    "Pronto habrá comercios disponibles en tu zona"
+                                },
                                 color = PureWhite,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                                fontSize = 16.sp,
+                                textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Puedes pedir un repartidor personalizado para recoger cualquier producto en Felipe Carrillo Puerto.",
+                                text = commercesError?.takeIf { !hasSearchFilter }
+                                    ?: "Puedes pedir un repartidor personalizado para recoger cualquier producto en Felipe Carrillo Puerto.",
                                 color = Slate400,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }

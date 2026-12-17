@@ -210,17 +210,27 @@ object VerifiedLocationCatalog {
     }
 
     /**
-     * Exact or high-confidence verified match. Returns null when query is unknown,
-     * never inventing or guessing unverified coordinates.
+     * Exact verified match after optional city suffix stripping. Never performs substring
+     * hijacking against arbitrary street addresses so real queries aren't overwritten.
      */
     fun findBestMatch(query: String): VerifiedLocation? {
-        val clean = query.trim().lowercase()
-        if (clean.isEmpty()) return null
+        val rawClean = query.trim().lowercase()
+        if (rawClean.isEmpty()) return null
+        val strippedCity = rawClean
+            .replace(", felipe carrillo puerto", "")
+            .replace(", quintana roo", "")
+            .replace(", q. roo", "")
+            .replace(", q.roo", "")
+            .replace(", méxico", "")
+            .replace(", mexico", "")
+            .trim()
+        val candidates = listOf(rawClean, strippedCity).distinct()
         return allVerifiedLocations.firstOrNull { loc ->
-            loc.name.equals(clean, ignoreCase = true) ||
-                loc.shortLabel.equals(clean, ignoreCase = true) ||
-                loc.aliases.any { clean == it || it in clean } ||
-                loc.name.lowercase() in clean
+            candidates.any { candidate ->
+                loc.name.equals(candidate, ignoreCase = true) ||
+                    loc.shortLabel.equals(candidate, ignoreCase = true) ||
+                    loc.aliases.any { it.equals(candidate, ignoreCase = true) }
+            }
         }
     }
 

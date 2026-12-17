@@ -1,5 +1,9 @@
 package com.example.viakaab.data
 
+import android.content.Context
+import android.location.Address
+import android.location.Geocoder
+import android.os.Build
 import com.example.viakaab.BuildConfig
 import com.example.viakaab.model.GoogleNearbyPlace
 import com.example.viakaab.model.GooglePlacePrediction
@@ -10,13 +14,16 @@ import com.example.viakaab.model.StreetViewPreviewData
 import com.example.viakaab.util.ViaKaabValidation
 import com.google.android.gms.maps.model.LatLng
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -40,12 +47,21 @@ data class CarrilloLandmark(
     val latLng: LatLng
 )
 
-class GoogleMapsRepository {
+data class AutocompleteSearchResponse(
+    val predictions: List<GooglePlacePrediction>,
+    val diagnosticMessage: String? = null
+)
+
+class GoogleMapsRepository(
+    private val appContext: Context? = null
+) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
+
+    private val cachedGeocoderPredictions = ConcurrentHashMap<String, GeocodeResult>()
 
     val quickLandmarks: List<CarrilloLandmark> = VerifiedLocationCatalog.quickMapDestinations.map { loc ->
         CarrilloLandmark(
@@ -69,13 +85,109 @@ class GoogleMapsRepository {
         }
     }
 
+    private fun scopeQueryToQuintanaRoo(trimmedQuery: String): String {
+        val lower = trimmedQuery.lowercase()
+        return if (
+            "carrillo" in lower ||
+            "tulum" in lower ||
+            "chetumal" in lower ||
+            "playa" in lower ||
+            "cancun" in lower ||
+            "cancún" in lower ||
+            "quintana roo" in lower
+        ) {
+            "$trimmedQuery, Quintana Roo, México"
+        } else {
+            "$trimmedQuery, Felipe Carrillo Puerto, Quintana Roo, México"
+        }
+    }
+
+    private fun formatAndroidAddress(address: Address, fallback: String = ""): String {
+        val street = listOfNotNull(
+            address.thoroughfare?.takeIf { it.isNotBlank() },
+            address.subThoroughfare?.takeIf { it.isNotBlank() }
+        ).joinToString(" ")
+        val area = address.subLocality?.takeIf { it.isNotBlank() }
+            ?: address.locality?.takeIf { it.isNotBlank() }
+        val parts = listOfNotNull(
+            street.takeIf { it.isNotBlank() } ?: address.featureName?.takeIf { it.isNotBlank() },
+            area
+        ).distinct()
+        if (parts.isNotEmpty()) return parts.joinToString(", ")
+        val maxLine = address.maxAddressLineIndex
+        if (maxLine >= 0) {
+            val line0 = address.getAddressLine(0)?.trim().orEmpty()
+            if (line0.isNotBlank()) return line0
+        }
+        return fallback
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun androidForwardGeocode(query: String, maxResults: Int = 4): List<Address> {
+        val ctx = appContext ?: return emptyList()
+        if (!Geocoder.isPresent()) return emptyList()
+        val geocoder = Geocoder(ctx, Locale.forLanguageTag("es-MX"))
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocationName(
+                        query,
+                        maxResults,
+                        object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (cont.isActive) cont.resume(addresses)
+                            }
+
+                            override fun onError(errorMessage: String?) {
+                                if (cont.isActive) cont.resume(emptyList())
+                            }
+                        }
+                    )
+                }
+            } else {
+                geocoder.getFromLocationName(query, maxResults).orEmpty()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun androidReverseGeocode(lat: Double, lng: Double): String? {
+        val ctx = appContext ?: return null
+        if (!Geocoder.isPresent()) return null
+        val geocoder = Geocoder(ctx, Locale.forLanguageTag("es-MX"))
+        val addresses = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocation(
+                        lat,
+                        lng,
+                        1,
+                        object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (cont.isActive) cont.resume(addresses)
+                            }
+
+                            override fun onError(errorMessage: String?) {
+                                if (cont.isActive) cont.resume(emptyList())
+                            }
+                        }
+                    )
+                }
+            } else {
+                geocoder.getFromLocation(lat, lng, 1).orEmpty()
+            }
+        }.getOrDefault(emptyList())
+        val first = addresses.firstOrNull() ?: return null
+        return formatAndroidAddress(first).takeIf { it.isNotBlank() }
+    }
+
     suspend fun geocodeAddress(query: String): Result<GeocodeResult> = withContext(Dispatchers.IO) {
         val trimmedQuery = query.trim()
         if (trimmedQuery.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Ingresa un lugar o dirección válida."))
         }
 
-        // First check explicit verified catalog match for fast & exact FCP/regional hits
+        // First check exact verified catalog match for fast & exact FCP/regional hits
         VerifiedLocationCatalog.findBestMatch(trimmedQuery)?.let { match ->
             return@withContext Result.success(
                 GeocodeResult(
@@ -88,23 +200,28 @@ class GoogleMapsRepository {
             )
         }
 
+        // Check exact loaded commerce match
+        CarrilloCommerceCatalog.commerces
+            .firstOrNull {
+                it.name.equals(trimmedQuery, ignoreCase = true) &&
+                    ViaKaabValidation.isValidCoordinate(it.lat, it.lng)
+            }?.let { store ->
+                return@withContext Result.success(
+                    GeocodeResult(
+                        lat = store.lat,
+                        lng = store.lng,
+                        formattedAddress = store.name,
+                        locationId = store.id,
+                        isVerifiedCatalog = true
+                    )
+                )
+            }
+
+        var googleDiagnostic: String? = null
+        val scopedQuery = scopeQueryToQuintanaRoo(trimmedQuery)
         val apiKey = configuredApiKey()
         if (apiKey != null) {
             try {
-                val lower = trimmedQuery.lowercase()
-                val scopedQuery = if (
-                    "carrillo" in lower ||
-                    "tulum" in lower ||
-                    "chetumal" in lower ||
-                    "playa" in lower ||
-                    "cancun" in lower ||
-                    "cancún" in lower ||
-                    "quintana roo" in lower
-                ) {
-                    "$trimmedQuery, Quintana Roo, México"
-                } else {
-                    "$trimmedQuery, Felipe Carrillo Puerto, Quintana Roo, México"
-                }
                 val encodedQuery = URLEncoder.encode(scopedQuery, "UTF-8")
                 val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
                 val url = "https://maps.googleapis.com/maps/api/geocode/json" +
@@ -112,36 +229,64 @@ class GoogleMapsRepository {
                 val request = Request.Builder().url(url).build()
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
-                    val json = JSONObject(body)
-                    if (json.optString("status") == "OK") {
-                        val results = json.optJSONArray("results")
-                        if (results != null && results.length() > 0) {
-                            val first = results.getJSONObject(0)
-                            val formatted = first.optString("formatted_address", trimmedQuery)
-                            val location = first.getJSONObject("geometry").getJSONObject("location")
-                            val lat = location.getDouble("lat")
-                            val lng = location.getDouble("lng")
-                            if (ViaKaabValidation.isValidCoordinate(lat, lng)) {
-                                return@withContext Result.success(
-                                    GeocodeResult(
-                                        lat = lat,
-                                        lng = lng,
-                                        formattedAddress = formatted,
-                                        isVerifiedCatalog = false
+                    if (!response.isSuccessful) {
+                        googleDiagnostic = "HTTP ${response.code} en Google Geocoding"
+                    } else {
+                        val json = JSONObject(body)
+                        val status = json.optString("status")
+                        if (status == "OK") {
+                            val results = json.optJSONArray("results")
+                            if (results != null && results.length() > 0) {
+                                val first = results.getJSONObject(0)
+                                val formatted = first.optString("formatted_address", trimmedQuery)
+                                val location = first.getJSONObject("geometry").getJSONObject("location")
+                                val lat = location.getDouble("lat")
+                                val lng = location.getDouble("lng")
+                                if (ViaKaabValidation.isValidCoordinate(lat, lng)) {
+                                    return@withContext Result.success(
+                                        GeocodeResult(
+                                            lat = lat,
+                                            lng = lng,
+                                            formattedAddress = formatted,
+                                            isVerifiedCatalog = false
+                                        )
                                     )
-                                )
+                                }
                             }
+                        } else if (status != "ZERO_RESULTS") {
+                            val errMsg = json.optString("error_message").takeIf { it.isNotBlank() }
+                            googleDiagnostic = listOfNotNull("Geocoding $status", errMsg).joinToString(": ")
                         }
                     }
                 }
-            } catch (_: Exception) {
-                // Handled below by returning explicit failure instead of fake coordinates
+            } catch (e: Exception) {
+                googleDiagnostic = e.localizedMessage
             }
         }
 
-        Result.failure(
-            IllegalStateException("No pudimos ubicar \"$trimmedQuery\". Elige un punto verificado o toca el mapa.")
-        )
+        // Off-main-thread native Android Geocoder fallback
+        val androidMatches = androidForwardGeocode(scopedQuery, maxResults = 3)
+        val firstValidAndroid = androidMatches.firstOrNull {
+            it.hasLatitude() && it.hasLongitude() && ViaKaabValidation.isValidCoordinate(it.latitude, it.longitude)
+        }
+        if (firstValidAndroid != null) {
+            return@withContext Result.success(
+                GeocodeResult(
+                    lat = firstValidAndroid.latitude,
+                    lng = firstValidAndroid.longitude,
+                    formattedAddress = formatAndroidAddress(firstValidAndroid, trimmedQuery),
+                    isVerifiedCatalog = false
+                )
+            )
+        }
+
+        val reason = googleDiagnostic
+            ?: if (apiKey == null) {
+                "Configura MAPS_API_KEY o elige una sugerencia / toca el punto exacto en el mapa."
+            } else {
+                "No pudimos ubicar \"$trimmedQuery\". Elige una sugerencia o toca el mapa."
+            }
+        Result.failure(IllegalStateException(reason))
     }
 
     suspend fun reverseGeocode(lat: Double, lng: Double): String = withContext(Dispatchers.IO) {
@@ -157,24 +302,31 @@ class GoogleMapsRepository {
                 val request = Request.Builder().url(url).build()
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
-                    val json = JSONObject(body)
-                    if (json.optString("status") == "OK") {
-                        val results = json.optJSONArray("results")
-                        if (results != null && results.length() > 0) {
-                            return@withContext results.getJSONObject(0)
-                                .optString("formatted_address", "Ubicación GPS")
+                    if (response.isSuccessful) {
+                        val json = JSONObject(body)
+                        if (json.optString("status") == "OK") {
+                            val results = json.optJSONArray("results")
+                            if (results != null && results.length() > 0) {
+                                return@withContext results.getJSONObject(0)
+                                    .optString("formatted_address", "Ubicación GPS")
+                            }
                         }
                     }
                 }
             } catch (_: Exception) {
-                // Fall back to verified FCP proximity or honest coordinate string
+                // Fall back to Android Geocoder below
             }
         }
-        val nearest = VerifiedLocationCatalog.nearestTo(lat, lng, maxDistanceMeters = 1200.0)
+
+        androidReverseGeocode(lat, lng)?.let { streetLabel ->
+            return@withContext streetLabel
+        }
+
+        val nearest = VerifiedLocationCatalog.nearestTo(lat, lng, maxDistanceMeters = 500.0)
         if (nearest != null) {
-            "Cerca de ${nearest.shortLabel} (Felipe Carrillo Puerto)"
+            "Cerca de ${nearest.shortLabel}"
         } else {
-            String.format(Locale.US, "Coordenadas GPS (%.4f, %.4f)", lat, lng)
+            String.format(Locale.US, "GPS %.4f, %.4f", lat, lng)
         }
     }
 
@@ -273,9 +425,14 @@ class GoogleMapsRepository {
     suspend fun searchPlacesAutocomplete(
         query: String,
         biasLatLng: LatLng? = null
-    ): List<GooglePlacePrediction> = withContext(Dispatchers.IO) {
+    ): List<GooglePlacePrediction> = searchPlacesAutocompleteWithStatus(query, biasLatLng).predictions
+
+    suspend fun searchPlacesAutocompleteWithStatus(
+        query: String,
+        biasLatLng: LatLng? = null
+    ): AutocompleteSearchResponse = withContext(Dispatchers.IO) {
         val clean = query.trim()
-        if (clean.length < 2) return@withContext emptyList()
+        if (clean.length < 2) return@withContext AutocompleteSearchResponse(emptyList(), null)
 
         val catalogMatches = VerifiedLocationCatalog.search(clean)
             .take(3)
@@ -289,55 +446,117 @@ class GoogleMapsRepository {
                 )
             }
 
-        val apiKey = configuredApiKey() ?: return@withContext catalogMatches
-        val remotePredictions = runCatching {
-            val anchor = biasLatLng?.takeIf { ViaKaabValidation.isValidLatLng(it) }
-                ?: VerifiedLocationCatalog.mapCenterFcp.latLng
-            val encodedInput = URLEncoder.encode(clean, "UTF-8")
-            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-            val url = "https://maps.googleapis.com/maps/api/place/autocomplete/json" +
-                "?input=$encodedInput" +
-                "&location=${anchor.latitude},${anchor.longitude}" +
-                "&radius=30000" +
-                "&components=country:mx" +
-                "&language=es" +
-                "&key=$encodedKey"
-            val request = Request.Builder().url(url).build()
-            client.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                val json = JSONObject(body)
-                if (json.optString("status") != "OK") return@use emptyList()
-                val arr = json.optJSONArray("predictions") ?: return@use emptyList()
-                buildList {
-                    for (i in 0 until arr.length().coerceAtMost(5)) {
-                        val item = arr.getJSONObject(i)
-                        val placeId = item.optString("place_id", "").trim()
-                        if (placeId.isEmpty()) continue
-                        val sf = item.optJSONObject("structured_formatting")
-                        val primary = sf?.optString("main_text")?.takeIf { it.isNotBlank() }
-                            ?: item.optString("description")
-                        val secondary = sf?.optString("secondary_text").orEmpty()
-                        add(
-                            GooglePlacePrediction(
-                                placeId = placeId,
-                                primaryText = primary,
-                                secondaryText = secondary.ifBlank { "Quintana Roo, México" },
-                                isVerifiedCatalog = false
+        val commerceMatches = CarrilloCommerceCatalog.commerces
+            .filter { store ->
+                ViaKaabValidation.isValidCoordinate(store.lat, store.lng) && (
+                    store.name.contains(clean, ignoreCase = true) ||
+                        store.neighborhood.contains(clean, ignoreCase = true)
+                    )
+            }
+            .take(3)
+            .map { store ->
+                GooglePlacePrediction(
+                    placeId = "commerce_${store.id}",
+                    primaryText = store.name,
+                    secondaryText = "${store.category.label} · ${store.neighborhood}",
+                    isVerifiedCatalog = true,
+                    catalogLocationId = store.id
+                )
+            }
+
+        val apiKey = configuredApiKey()
+        var remoteDiagnostic: String? = null
+        val remotePredictions: List<GooglePlacePrediction> = if (apiKey == null) {
+            remoteDiagnostic = "Falta configurar MAPS_API_KEY en .env para sugerencias de Google Places."
+            emptyList()
+        } else {
+            runCatching {
+                val anchor = biasLatLng?.takeIf { ViaKaabValidation.isValidLatLng(it) }
+                    ?: VerifiedLocationCatalog.mapCenterFcp.latLng
+                val encodedInput = URLEncoder.encode(clean, "UTF-8")
+                val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+                val url = "https://maps.googleapis.com/maps/api/place/autocomplete/json" +
+                    "?input=$encodedInput" +
+                    "&location=${anchor.latitude},${anchor.longitude}" +
+                    "&radius=30000" +
+                    "&components=country:mx" +
+                    "&language=es" +
+                    "&key=$encodedKey"
+                val request = Request.Builder().url(url).build()
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        remoteDiagnostic = "Google Places HTTP ${response.code}"
+                        return@use emptyList()
+                    }
+                    val json = JSONObject(body)
+                    val status = json.optString("status")
+                    if (status != "OK" && status != "ZERO_RESULTS") {
+                        val msg = json.optString("error_message").takeIf { it.isNotBlank() }
+                        remoteDiagnostic = listOfNotNull("Google Places ($status)", msg).joinToString(": ")
+                        return@use emptyList()
+                    }
+                    val arr = json.optJSONArray("predictions") ?: return@use emptyList()
+                    buildList {
+                        for (i in 0 until arr.length().coerceAtMost(5)) {
+                            val item = arr.getJSONObject(i)
+                            val placeId = item.optString("place_id", "").trim()
+                            if (placeId.isEmpty()) continue
+                            val sf = item.optJSONObject("structured_formatting")
+                            val primary = sf?.optString("main_text")?.takeIf { it.isNotBlank() }
+                                ?: item.optString("description")
+                            val secondary = sf?.optString("secondary_text").orEmpty()
+                            add(
+                                GooglePlacePrediction(
+                                    placeId = placeId,
+                                    primaryText = primary,
+                                    secondaryText = secondary.ifBlank { "Quintana Roo, México" },
+                                    isVerifiedCatalog = false
+                                )
                             )
-                        )
+                        }
                     }
                 }
+            }.getOrElse { err ->
+                remoteDiagnostic = err.localizedMessage ?: "Error de red al consultar Google Places"
+                emptyList()
             }
-        }.getOrDefault(emptyList())
+        }
 
-        val seenLabels = catalogMatches.map { it.primaryText.lowercase() }.toMutableSet()
-        val combined = catalogMatches.toMutableList()
-        remotePredictions.forEach { pred ->
+        val fallbackGeocoderPredictions: List<GooglePlacePrediction> = if (remotePredictions.isEmpty() && clean.length >= 3) {
+            androidForwardGeocode(scopeQueryToQuintanaRoo(clean), maxResults = 3)
+                .filter { it.hasLatitude() && it.hasLongitude() && ViaKaabValidation.isValidCoordinate(it.latitude, it.longitude) }
+                .mapIndexed { idx, addr ->
+                    val label = formatAndroidAddress(addr, clean)
+                    val key = "geocoder_${idx}_${addr.latitude}_${addr.longitude}"
+                    cachedGeocoderPredictions[key] = GeocodeResult(
+                        lat = addr.latitude,
+                        lng = addr.longitude,
+                        formattedAddress = label,
+                        isVerifiedCatalog = false
+                    )
+                    GooglePlacePrediction(
+                        placeId = key,
+                        primaryText = label,
+                        secondaryText = addr.locality ?: "Felipe Carrillo Puerto, Q. Roo",
+                        isVerifiedCatalog = false
+                    )
+                }
+        } else {
+            emptyList()
+        }
+
+        val combined = mutableListOf<GooglePlacePrediction>()
+        val seenLabels = mutableSetOf<String>()
+        (commerceMatches + remotePredictions + catalogMatches + fallbackGeocoderPredictions).forEach { pred ->
             if (seenLabels.add(pred.primaryText.lowercase())) {
                 combined.add(pred)
             }
         }
-        combined.take(6)
+        AutocompleteSearchResponse(
+            predictions = combined.take(6),
+            diagnosticMessage = if (remotePredictions.isEmpty()) remoteDiagnostic else null
+        )
     }
 
     suspend fun fetchPlaceDetails(placeId: String): Result<GeocodeResult> = withContext(Dispatchers.IO) {
@@ -356,6 +575,27 @@ class GoogleMapsRepository {
             )
         }
 
+        if (placeId.startsWith("commerce_")) {
+            val id = placeId.removePrefix("commerce_")
+            val store = CarrilloCommerceCatalog.findById(id)
+                ?: return@withContext Result.failure(IllegalArgumentException("Comercio no encontrado."))
+            return@withContext Result.success(
+                GeocodeResult(
+                    lat = store.lat,
+                    lng = store.lng,
+                    formattedAddress = store.name,
+                    locationId = store.id,
+                    isVerifiedCatalog = true
+                )
+            )
+        }
+
+        if (placeId.startsWith("geocoder_")) {
+            val cached = cachedGeocoderPredictions[placeId]
+                ?: return@withContext Result.failure(IllegalArgumentException("La sugerencia ya expiró, vuelve a buscar."))
+            return@withContext Result.success(cached)
+        }
+
         val apiKey = configuredApiKey()
             ?: return@withContext Result.failure(IllegalStateException("Configura tu MAPS_API_KEY para consultar Google Places."))
 
@@ -370,9 +610,14 @@ class GoogleMapsRepository {
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    error("Error HTTP ${response.code} al consultar detalle del lugar.")
+                }
                 val json = JSONObject(body)
-                if (json.optString("status") != "OK") {
-                    error("No se pudo obtener el detalle del lugar seleccionado.")
+                val status = json.optString("status")
+                if (status != "OK") {
+                    val apiMsg = json.optString("error_message").takeIf { it.isNotBlank() }
+                    error(apiMsg ?: "Google Places Details respondió: $status")
                 }
                 val result = json.getJSONObject("result")
                 val name = result.optString("name", "").trim()

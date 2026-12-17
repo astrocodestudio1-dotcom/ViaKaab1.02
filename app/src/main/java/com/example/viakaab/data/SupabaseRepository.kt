@@ -1,11 +1,18 @@
 package com.example.viakaab.data
 
+import com.example.viakaab.model.EatsCategory
+import com.example.viakaab.model.LocalCommerce
+import com.example.viakaab.model.StoreProduct
+import com.example.viakaab.ui.theme.BrandBlue
+import com.example.viakaab.ui.theme.BrandEmerald
+import com.example.viakaab.ui.theme.BrandSky
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class SupabaseLoginResult(
@@ -215,6 +222,102 @@ class SupabaseRepository {
 
             executeSimple(request)
         }
+    }
+
+    suspend fun fetchCommerces(): Result<List<LocalCommerce>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url("$SUPABASE_URL/rest/v1/commerces?select=*&order=name.asc")
+                .addHeader("apikey", SUPABASE_KEY)
+                .addHeader("Authorization", "Bearer $SUPABASE_KEY")
+                .addHeader("Accept", "application/json")
+                .get()
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val responseBody = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    if (response.code == 404 || responseBody.contains("PGRST205", ignoreCase = true)) {
+                        error("La tabla 'commerces' aún no existe en Supabase o no está expuesta en la API REST.")
+                    }
+                    error(parseErrorMessage(responseBody))
+                }
+                parseCommercesArray(responseBody)
+            }
+        }
+    }
+
+    private fun parseCommercesArray(responseBody: String): List<LocalCommerce> {
+        if (responseBody.isBlank()) return emptyList()
+        val array = JSONArray(responseBody)
+        val result = mutableListOf<LocalCommerce>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val id = obj.optString("id").trim()
+            val name = obj.optString("name").trim()
+            if (id.isEmpty() || name.isEmpty()) continue
+
+            val categoryRaw = obj.optString("category", "ANTOJITOS")
+            val category = when (categoryRaw.uppercase()) {
+                "FARMACIA", "PHARMACY" -> EatsCategory.FARMACIA
+                "SUPER", "SUPERMARKET" -> EatsCategory.SUPER
+                else -> EatsCategory.ANTOJITOS
+            }
+            val accentColor = when (category) {
+                EatsCategory.FARMACIA -> BrandBlue
+                EatsCategory.SUPER -> BrandSky
+                else -> BrandEmerald
+            }
+            val productsJson = obj.optJSONArray("products")
+            val products = mutableListOf<StoreProduct>()
+            if (productsJson != null) {
+                for (j in 0 until productsJson.length()) {
+                    val pObj = productsJson.optJSONObject(j) ?: continue
+                    val pId = pObj.optString("id").trim()
+                    val pName = pObj.optString("name").trim()
+                    if (pId.isEmpty() || pName.isEmpty()) continue
+                    val price = if (pObj.has("price_mxn")) {
+                        pObj.optInt("price_mxn", 0)
+                    } else {
+                        pObj.optInt("priceMxn", 0)
+                    }
+                    products.add(
+                        StoreProduct(
+                            id = pId,
+                            name = pName,
+                            description = pObj.optString("description", "").trim(),
+                            priceMxn = price,
+                            badge = pObj.optString("badge", "").trim()
+                        )
+                    )
+                }
+            }
+            val deliveryTime = obj.optString("delivery_time_label")
+                .ifBlank { obj.optString("deliveryTimeLabel") }
+                .ifBlank { "15-25 min" }
+            val deliveryFee = if (obj.has("delivery_fee_mxn")) {
+                obj.optInt("delivery_fee_mxn", 25)
+            } else {
+                obj.optInt("deliveryFeeMxn", 25)
+            }
+            result.add(
+                LocalCommerce(
+                    id = id,
+                    name = name,
+                    category = category,
+                    neighborhood = obj.optString("neighborhood", "Felipe Carrillo Puerto").trim(),
+                    deliveryTimeLabel = deliveryTime,
+                    deliveryFeeMxn = deliveryFee,
+                    rating = obj.optString("rating", "0").ifBlank { "0" },
+                    lat = obj.optDouble("lat", 0.0),
+                    lng = obj.optDouble("lng", 0.0),
+                    accentColor = accentColor,
+                    subtitle = obj.optString("subtitle", "").trim(),
+                    products = products
+                )
+            )
+        }
+        return result
     }
 
     private fun executeSimple(request: Request): String {

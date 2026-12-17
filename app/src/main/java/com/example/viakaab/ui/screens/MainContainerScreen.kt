@@ -112,7 +112,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.viakaab.R
-import com.example.viakaab.data.CarrilloCommerceCatalog
 import com.example.viakaab.model.EatsCategory
 import com.example.viakaab.model.LocalCommerce
 import com.example.viakaab.model.LocationState
@@ -168,6 +167,8 @@ fun MainContainerScreen(
     val passengerRating by viewModel.passengerRating.collectAsStateWithLifecycle()
     val walletBalanceMxn by viewModel.walletBalanceMxn.collectAsStateWithLifecycle()
     val studentProfile by viewModel.studentProfile.collectAsStateWithLifecycle()
+    val commerces by viewModel.commerces.collectAsStateWithLifecycle()
+    val commercesError by viewModel.commercesError.collectAsStateWithLifecycle()
     val actionState by viewModel.actionState.collectAsStateWithLifecycle()
     val unreadCount = inboxMessages.count { it.isUnread }
 
@@ -365,6 +366,9 @@ fun MainContainerScreen(
                                     locationState = globalState.userLocation,
                                     scheduledCount = scheduledRides.size,
                                     studentProfile = studentProfile,
+                                    commerces = commerces,
+                                    commercesError = commercesError,
+                                    onRetryCommerces = viewModel::refreshCommerces,
                                     onOpenPassengerMap = onOpenPassengerMap,
                                     onOpenQuickDestination = onOpenQuickDestination,
                                     onOpenEatsMarketplace = onOpenEatsMarketplace,
@@ -434,6 +438,9 @@ private fun HomeTabContent(
     locationState: LocationState,
     scheduledCount: Int,
     studentProfile: StudentProfileState,
+    commerces: List<LocalCommerce>,
+    commercesError: String?,
+    onRetryCommerces: () -> Unit,
     onOpenPassengerMap: (ServiceMode, String) -> Unit,
     onOpenQuickDestination: (ServiceMode, String) -> Unit,
     onOpenEatsMarketplace: (String, String) -> Unit,
@@ -1034,11 +1041,82 @@ private fun HomeTabContent(
                         )
                     }
 
-                    CarrilloCommerceCatalog.commerces.take(6).forEach { store ->
-                        FeaturedHomeStoreCard(
-                            store = store,
-                            onClick = { onOpenEatsMarketplace(store.category.key, store.id) }
-                        )
+                    if (commerces.isEmpty()) {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = Slate800),
+                            border = BorderStroke(1.dp, Slate700),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_empty_commerces_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Storefront,
+                                    contentDescription = null,
+                                    tint = BrandEmerald,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "Pronto habrá comercios disponibles en tu zona",
+                                    color = PureWhite,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = commercesError
+                                        ?: "Mientras tanto puedes solicitar un repartidor personalizado de punto A a punto B en Felipe Carrillo Puerto.",
+                                    color = Slate400,
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                if (commercesError != null) {
+                                    TextButton(onClick = onRetryCommerces) {
+                                        Text(
+                                            text = "Reintentar conexión con comercios",
+                                            color = BrandSkyTint,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onOpenPassengerMap(
+                                            ServiceMode.DELIVERY,
+                                            "Mandado personalizado ViaKaab Eats"
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.6f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text(
+                                        text = "Solicitar mandado en mapa",
+                                        color = BrandEmerald,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        commerces.take(6).forEach { store ->
+                            FeaturedHomeStoreCard(
+                                store = store,
+                                onClick = { onOpenEatsMarketplace(store.category.key, store.id) }
+                            )
+                        }
                     }
                 }
             }

@@ -42,10 +42,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,6 +80,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -99,6 +102,7 @@ import com.example.viakaab.data.CarrilloLandmark
 import com.example.viakaab.data.VerifiedLocationCatalog
 import com.example.viakaab.model.GoogleMapLayerMode
 import com.example.viakaab.model.GoogleNearbyPlace
+import com.example.viakaab.model.LocalCommerce
 import com.example.viakaab.model.MapVehicleType
 import com.example.viakaab.model.OnlineMapUnit
 import com.example.viakaab.ui.theme.BrandAmber
@@ -106,8 +110,10 @@ import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
 import com.example.viakaab.ui.theme.BrandRed
 import com.example.viakaab.ui.theme.BrandSkyTint
+import com.example.viakaab.util.ViaKaabValidation
 import com.example.viakaab.ui.theme.PureBlack
 import com.example.viakaab.ui.theme.PureWhite
+import com.example.viakaab.ui.theme.Slate200
 import com.example.viakaab.ui.theme.Slate300
 import com.example.viakaab.ui.theme.Slate400
 import com.example.viakaab.ui.theme.Slate500
@@ -452,6 +458,64 @@ private fun createNearbyPlaceDescriptor(context: Context): BitmapDescriptor {
     return BitmapDescriptorFactory.fromBitmap(bitmap)
 }
 
+private fun createCommerceDescriptor(context: Context): BitmapDescriptor {
+    val density = context.resources.displayMetrics.density
+    val sizePx = (38 * density).roundToInt()
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PureBlack.copy(alpha = 0.35f).toArgb()
+    }
+    canvas.drawCircle(cx, cy + 1.5f * density, sizePx * 0.38f, shadowPaint)
+
+    val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PureWhite.toArgb()
+    }
+    canvas.drawCircle(cx, cy, sizePx * 0.36f, outerPaint)
+
+    val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = BrandEmerald.toArgb()
+    }
+    canvas.drawCircle(cx, cy, sizePx * 0.28f, corePaint)
+
+    val innerDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PureWhite.toArgb()
+    }
+    val boxSize = sizePx * 0.22f
+    canvas.drawRoundRect(
+        RectF(cx - boxSize / 2f, cy - boxSize / 2f, cx + boxSize / 2f, cy + boxSize / 2f),
+        2.5f * density,
+        2.5f * density,
+        innerDot
+    )
+
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
+}
+
+private fun createLandmarkDescriptor(context: Context): BitmapDescriptor {
+    val density = context.resources.displayMetrics.density
+    val sizePx = (24 * density).roundToInt()
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    val cx = sizePx / 2f
+    val cy = sizePx / 2f
+
+    val outerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = PureWhite.toArgb()
+    }
+    canvas.drawCircle(cx, cy, sizePx * 0.34f, outerPaint)
+
+    val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Slate700.toArgb()
+    }
+    canvas.drawCircle(cx, cy, sizePx * 0.24f, corePaint)
+
+    return BitmapDescriptorFactory.fromBitmap(bitmap)
+}
+
 private fun createUberVehicleDescriptor(
     context: Context,
     isPrimary: Boolean = true
@@ -711,6 +775,9 @@ fun ViaKaabInteractiveMap(
     onSelectAlternativeRoute: ((Int) -> Unit)? = null,
     nearbyPlaces: List<GoogleNearbyPlace> = emptyList(),
     onNearbyPlaceSelected: ((GoogleNearbyPlace) -> Unit)? = null,
+    commerces: List<LocalCommerce> = emptyList(),
+    onCommerceSelected: ((LocalCommerce) -> Unit)? = null,
+    onLandmarkSelected: ((CarrilloLandmark) -> Unit)? = null,
     onNativePoiTap: ((LatLng, String) -> Unit)? = null,
     onMapTap: ((LatLng) -> Unit)? = null,
     onGoogleMapReady: ((GoogleMap) -> Unit)? = null,
@@ -718,6 +785,7 @@ fun ViaKaabInteractiveMap(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val isDarkSurface = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val useGoogleMaps = remember(context) { hasConfiguredGoogleMapsKey(context) }
     val defaultCameraCenter = remember { VerifiedLocationCatalog.mapCenterFcp.latLng }
 
@@ -784,12 +852,13 @@ fun ViaKaabInteractiveMap(
         var googleMapRef by remember { mutableStateOf<GoogleMap?>(null) }
         val unitMarkers = remember { mutableStateMapOf<String, Marker>() }
         val nearbyMarkerMap = remember { mutableStateMapOf<Marker, GoogleNearbyPlace>() }
+        val commerceMarkerMap = remember { mutableStateMapOf<Marker, LocalCommerce>() }
+        val landmarkMarkerMap = remember { mutableStateMapOf<Marker, CarrilloLandmark>() }
         val altRouteMap = remember { mutableStateMapOf<Polyline, Int>() }
         var pickupMarker by remember { mutableStateOf<Marker?>(null) }
         var destinationMarker by remember { mutableStateOf<Marker?>(null) }
         var routeGlowPolyline by remember { mutableStateOf<Polyline?>(null) }
         var routeCorePolyline by remember { mutableStateOf<Polyline?>(null) }
-        var shimmerPolyline by remember { mutableStateOf<Polyline?>(null) }
         var sonarCircleOuter by remember { mutableStateOf<Circle?>(null) }
         var sonarCircleInner by remember { mutableStateOf<Circle?>(null) }
         var activeCurvedRoute by remember { mutableStateOf<List<LatLng>>(emptyList()) }
@@ -798,12 +867,18 @@ fun ViaKaabInteractiveMap(
         var lastFramedDest by remember { mutableStateOf<LatLng?>(null) }
         var lastFramedRouteCount by remember { mutableIntStateOf(0) }
 
-        LaunchedEffect(googleMapRef, mapLayerMode, isTrafficEnabled) {
+        LaunchedEffect(googleMapRef, mapLayerMode, isTrafficEnabled, isDarkSurface) {
             val gMap = googleMapRef ?: return@LaunchedEffect
             when (mapLayerMode) {
                 GoogleMapLayerMode.DARK_NOCTURNE -> {
                     gMap.mapType = GoogleMap.MAP_TYPE_NORMAL
-                    runCatching { gMap.setMapStyle(MapStyleOptions(UBER_DARK_MAP_STYLE_JSON)) }
+                    runCatching {
+                        if (isDarkSurface) {
+                            gMap.setMapStyle(MapStyleOptions(UBER_DARK_MAP_STYLE_JSON))
+                        } else {
+                            gMap.setMapStyle(null)
+                        }
+                    }
                 }
                 GoogleMapLayerMode.STANDARD -> {
                     gMap.mapType = GoogleMap.MAP_TYPE_NORMAL
@@ -850,7 +925,17 @@ fun ViaKaabInteractiveMap(
         val effectiveUnitsKey = effectiveUnits.map { "${it.id}:${it.vehicleType}:${it.isPrimary}:${it.label}" }
 
         val nearbyPlacesKey = nearbyPlaces.map { it.placeId }
+        val commercesKey = commerces.map { "${it.id}:${it.lat}:${it.lng}" }
+        val landmarksKey = landmarks.map { it.id }
         val altRoutesKey = alternativeRoutes.map { it.size }
+
+        LaunchedEffect(googleMapRef, topOverlayReserveDp, bottomOverlayReserveDp) {
+            val gMap = googleMapRef ?: return@LaunchedEffect
+            val topPadPx = with(density) { topOverlayReserveDp.roundToPx() }
+            val bottomPadPx = with(density) { bottomOverlayReserveDp.roundToPx() }
+            val sidePadPx = with(density) { 14.dp.roundToPx() }
+            gMap.setPadding(sidePadPx, topPadPx, sidePadPx, bottomPadPx)
+        }
 
         LaunchedEffect(
             googleMapRef,
@@ -859,24 +944,25 @@ fun ViaKaabInteractiveMap(
             routeColor,
             effectiveUnitsKey,
             nearbyPlacesKey,
+            commercesKey,
+            landmarksKey,
             altRoutesKey,
             isSearchingDrivers,
             destinationTitle,
             hasLocationPermission,
-            topOverlayReserveDp,
-            bottomOverlayReserveDp,
             recenterTrigger
         ) {
             val gMap = googleMapRef ?: return@LaunchedEffect
             gMap.clear()
             unitMarkers.clear()
             nearbyMarkerMap.clear()
+            commerceMarkerMap.clear()
+            landmarkMarkerMap.clear()
             altRouteMap.clear()
             pickupMarker = null
             destinationMarker = null
             routeGlowPolyline = null
             routeCorePolyline = null
-            shimmerPolyline = null
             sonarCircleOuter = null
             sonarCircleInner = null
 
@@ -944,6 +1030,24 @@ fun ViaKaabInteractiveMap(
                 }
             }
 
+            val validCommerces = commerces.filter { ViaKaabValidation.isValidCoordinate(it.lat, it.lng) }
+            if (validCommerces.isNotEmpty()) {
+                val storeIcon = createCommerceDescriptor(context)
+                validCommerces.forEach { commerce ->
+                    gMap.addMarker(
+                        MarkerOptions()
+                            .position(LatLng(commerce.lat, commerce.lng))
+                            .title(commerce.name)
+                            .snippet("${commerce.category.label} · ${commerce.neighborhood} · Envío $${commerce.deliveryFeeMxn} MXN")
+                            .anchor(0.5f, 0.5f)
+                            .zIndex(3.6f)
+                            .icon(storeIcon)
+                    )?.let { marker ->
+                        commerceMarkerMap[marker] = commerce
+                    }
+                }
+            }
+
             if (nearbyPlaces.isNotEmpty()) {
                 val poiIcon = createNearbyPlaceDescriptor(context)
                 nearbyPlaces.forEach { place ->
@@ -958,6 +1062,23 @@ fun ViaKaabInteractiveMap(
                             .icon(poiIcon)
                     )?.let { marker ->
                         nearbyMarkerMap[marker] = place
+                    }
+                }
+            }
+
+            if (landmarks.isNotEmpty()) {
+                val lmIcon = createLandmarkDescriptor(context)
+                landmarks.forEach { landmark ->
+                    gMap.addMarker(
+                        MarkerOptions()
+                            .position(landmark.latLng)
+                            .title(landmark.label)
+                            .snippet(landmark.zone)
+                            .anchor(0.5f, 0.5f)
+                            .zIndex(2.2f)
+                            .icon(lmIcon)
+                    )?.let { marker ->
+                        landmarkMarkerMap[marker] = landmark
                     }
                 }
             }
@@ -980,8 +1101,8 @@ fun ViaKaabInteractiveMap(
                         gMap.addPolyline(
                             PolylineOptions()
                                 .addAll(anchoredAlt)
-                                .color(Slate400.copy(alpha = 0.65f).toArgb())
-                                .width(8f)
+                                .color(Slate400.copy(alpha = 0.55f).toArgb())
+                                .width(7f)
                                 .clickable(true)
                                 .jointType(JointType.ROUND)
                                 .startCap(RoundCap())
@@ -1007,8 +1128,8 @@ fun ViaKaabInteractiveMap(
                     routeGlowPolyline = gMap.addPolyline(
                         PolylineOptions()
                             .addAll(initialRoutePoints)
-                            .color(routeColor.copy(alpha = 0.28f).toArgb())
-                            .width(22f)
+                            .color(PureBlack.copy(alpha = 0.52f).toArgb())
+                            .width(15f)
                             .jointType(JointType.ROUND)
                             .startCap(RoundCap())
                             .endCap(RoundCap())
@@ -1023,16 +1144,6 @@ fun ViaKaabInteractiveMap(
                             .startCap(RoundCap())
                             .endCap(RoundCap())
                             .zIndex(2f)
-                    )
-                    shimmerPolyline = gMap.addPolyline(
-                        PolylineOptions()
-                            .addAll(initialRoutePoints.take(8))
-                            .color(BrandSkyTint.copy(alpha = 0.92f).toArgb())
-                            .width(12f)
-                            .jointType(JointType.ROUND)
-                            .startCap(RoundCap())
-                            .endCap(RoundCap())
-                            .zIndex(3f)
                     )
                 }
 
@@ -1097,8 +1208,8 @@ fun ViaKaabInteractiveMap(
                     routeGlowPolyline = gMap.addPolyline(
                         PolylineOptions()
                             .addAll(updated)
-                            .color(routeColor.copy(alpha = 0.28f).toArgb())
-                            .width(22f)
+                            .color(PureBlack.copy(alpha = 0.52f).toArgb())
+                            .width(15f)
                             .jointType(JointType.ROUND)
                             .startCap(RoundCap())
                             .endCap(RoundCap())
@@ -1121,25 +1232,11 @@ fun ViaKaabInteractiveMap(
                 } else {
                     routeCorePolyline?.points = updated
                 }
-                if (shimmerPolyline == null) {
-                    shimmerPolyline = gMap.addPolyline(
-                        PolylineOptions()
-                            .addAll(updated.take(8))
-                            .color(BrandSkyTint.copy(alpha = 0.92f).toArgb())
-                            .width(12f)
-                            .jointType(JointType.ROUND)
-                            .startCap(RoundCap())
-                            .endCap(RoundCap())
-                            .zIndex(3f)
-                    )
-                }
             } else {
                 routeGlowPolyline?.remove()
                 routeCorePolyline?.remove()
-                shimmerPolyline?.remove()
                 routeGlowPolyline = null
                 routeCorePolyline = null
-                shimmerPolyline = null
             }
 
             if (updated.size >= 2 &&
@@ -1191,20 +1288,8 @@ fun ViaKaabInteractiveMap(
                         }
                         sonarCircleInner?.apply {
                             radius = 25.0 + innerT * maxRadiusMeters
-                            strokeColor = BrandSkyTint.copy(alpha = (1f - innerT) * 0.65f).toArgb()
-                            fillColor = BrandBlue.copy(alpha = (1f - innerT) * 0.14f).toArgb()
-                        }
-
-                        // 3. Animate shimmering light pulse along active curved route
-                        val routePts = activeCurvedRoute
-                        val shimmer = shimmerPolyline
-                        if (shimmer != null && routePts.size > 6) {
-                            val shimmerHead = ((elapsedSec / 2.2f) % 1.2f)
-                            val startIdx = (((shimmerHead - 0.22f).coerceIn(0f, 1f)) * (routePts.size - 1)).toInt()
-                            val endIdx = ((shimmerHead.coerceIn(0f, 1f)) * (routePts.size - 1)).toInt()
-                            if (endIdx > startIdx) {
-                                shimmer.points = routePts.subList(startIdx, endIdx + 1)
-                            }
+                            strokeColor = BrandEmerald.copy(alpha = (1f - innerT) * 0.45f).toArgb()
+                            fillColor = BrandEmerald.copy(alpha = (1f - innerT) * 0.10f).toArgb()
                         }
                     }
                 }
@@ -1214,6 +1299,8 @@ fun ViaKaabInteractiveMap(
         val latestOnMapTap by rememberUpdatedState(onMapTap)
         val latestOnNativePoiTap by rememberUpdatedState(onNativePoiTap)
         val latestOnNearbyPlaceSelected by rememberUpdatedState(onNearbyPlaceSelected)
+        val latestOnCommerceSelected by rememberUpdatedState(onCommerceSelected)
+        val latestOnLandmarkSelected by rememberUpdatedState(onLandmarkSelected)
         val latestOnSelectAlternativeRoute by rememberUpdatedState(onSelectAlternativeRoute)
 
         Box(modifier = modifier.fillMaxSize()) {
@@ -1251,13 +1338,26 @@ fun ViaKaabInteractiveMap(
                                 latestOnNativePoiTap?.invoke(poi.latLng, poi.name)
                             }
                             gMap.setOnMarkerClickListener { marker ->
+                                val commerce = commerceMarkerMap[marker]
                                 val nearby = nearbyMarkerMap[marker]
-                                if (nearby != null && latestOnNearbyPlaceSelected != null) {
-                                    marker.showInfoWindow()
-                                    latestOnNearbyPlaceSelected?.invoke(nearby)
-                                    true
-                                } else {
-                                    false
+                                val landmark = landmarkMarkerMap[marker]
+                                when {
+                                    commerce != null && latestOnCommerceSelected != null -> {
+                                        marker.showInfoWindow()
+                                        latestOnCommerceSelected?.invoke(commerce)
+                                        true
+                                    }
+                                    nearby != null && latestOnNearbyPlaceSelected != null -> {
+                                        marker.showInfoWindow()
+                                        latestOnNearbyPlaceSelected?.invoke(nearby)
+                                        true
+                                    }
+                                    landmark != null && latestOnLandmarkSelected != null -> {
+                                        marker.showInfoWindow()
+                                        latestOnLandmarkSelected?.invoke(landmark)
+                                        true
+                                    }
+                                    else -> false
                                 }
                             }
                             gMap.setOnPolylineClickListener { poly ->
@@ -1297,6 +1397,12 @@ fun ViaKaabInteractiveMap(
             routeColor = routeColor,
             routePolylinePoints = routePolylinePoints,
             landmarks = landmarks,
+            commerces = commerces,
+            nearbyPlaces = nearbyPlaces,
+            onCommerceSelected = onCommerceSelected,
+            onNearbyPlaceSelected = onNearbyPlaceSelected,
+            onLandmarkSelected = onLandmarkSelected,
+            isDarkMapMode = isDarkSurface && mapLayerMode == GoogleMapLayerMode.DARK_NOCTURNE,
             effectiveUnits = effectiveUnits,
             unitTweens = unitTweens,
             driverLabel = driverLabel,
@@ -1588,6 +1694,12 @@ private fun InteractiveCarrilloMapCanvas(
     routeColor: Color,
     routePolylinePoints: List<LatLng> = emptyList(),
     landmarks: List<CarrilloLandmark>,
+    commerces: List<LocalCommerce> = emptyList(),
+    nearbyPlaces: List<GoogleNearbyPlace> = emptyList(),
+    onCommerceSelected: ((LocalCommerce) -> Unit)? = null,
+    onNearbyPlaceSelected: ((GoogleNearbyPlace) -> Unit)? = null,
+    onLandmarkSelected: ((CarrilloLandmark) -> Unit)? = null,
+    isDarkMapMode: Boolean = true,
     effectiveUnits: List<OnlineMapUnit>,
     unitTweens: Map<String, UnitTelemetryTween>,
     driverLabel: String,
@@ -1797,10 +1909,10 @@ private fun InteractiveCarrilloMapCanvas(
             @Suppress("UNUSED_EXPRESSION")
             revisionSnapshot
 
-            // Subtle dark obsidian base canvas
-            drawRect(color = Color(0xFF0A1220))
+            // Subtle obsidian or clean light base canvas
+            drawRect(color = if (isDarkMapMode) Color(0xFF0A1220) else Color(0xFFEFF3F8))
 
-            // Draw real Web Mercator street map tiles (CARTO Dark Matter or dark-filtered OSM)
+            // Draw real Web Mercator street map tiles
             var drewAtLeastOneTile = false
             for (tx in minTileX..maxTileX) {
                 for (ty in minTileY..maxTileY) {
@@ -1819,11 +1931,15 @@ private fun InteractiveCarrilloMapCanvas(
                             image = cached.bitmap,
                             dstOffset = IntOffset(dstLeft, dstTop),
                             dstSize = IntSize(dstW, dstH),
-                            colorFilter = if (cached.isLightOsm) MapTileRepository.osmDarkColorFilter else null
+                            colorFilter = if (isDarkMapMode && cached.isLightOsm) {
+                                MapTileRepository.osmDarkColorFilter
+                            } else {
+                                null
+                            }
                         )
                     } else {
                         drawRect(
-                            color = Slate900.copy(alpha = 0.55f),
+                            color = if (isDarkMapMode) Slate900.copy(alpha = 0.55f) else Slate200.copy(alpha = 0.7f),
                             topLeft = Offset(dstLeft.toFloat(), dstTop.toFloat()),
                             size = Size(dstW.toFloat(), dstH.toFloat())
                         )
@@ -1832,28 +1948,27 @@ private fun InteractiveCarrilloMapCanvas(
             }
 
             if (!drewAtLeastOneTile) {
-                // Clean subtle placeholder grid only while initial tiles stream in
+                val gridColor = if (isDarkMapMode) Slate800.copy(alpha = 0.5f) else Slate300.copy(alpha = 0.5f)
                 val step = 72f
                 var gx = 0f
                 while (gx < size.width) {
-                    drawLine(Slate800.copy(alpha = 0.5f), Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1.2f)
+                    drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1.2f)
                     gx += step
                 }
                 var gy = 0f
                 while (gy < size.height) {
-                    drawLine(Slate800.copy(alpha = 0.5f), Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.2f)
+                    drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1.2f)
                     gy += step
                 }
             }
 
             val originPos = pickupLatLng?.let { toOffset(it) }
 
-            // Draw real street polyline ONLY when actual road route points exist
+            // Draw clean single-color street polyline with dark contrast casing
             if (destinationLatLng != null) {
                 val destPos = toOffset(destinationLatLng)
-                val glowStrokePx = 10.dp.toPx()
-                val coreStrokePx = 4.2.dp.toPx()
-                val shimmerStrokePx = 4.8.dp.toPx()
+                val casingStrokePx = 7.5.dp.toPx()
+                val coreStrokePx = 4.6.dp.toPx()
                 if (originPos != null && routePolylinePoints.size >= 2) {
                     val rawOffsets = routePolylinePoints.map { toOffset(it) }
                     val streetOffsets = buildList {
@@ -1873,32 +1988,14 @@ private fun InteractiveCarrilloMapCanvas(
                     }
                     drawPath(
                         path = streetPath,
-                        color = routeColor.copy(alpha = 0.28f),
-                        style = Stroke(width = glowStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        color = PureBlack.copy(alpha = 0.48f),
+                        style = Stroke(width = casingStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                     drawPath(
                         path = streetPath,
                         color = routeColor,
                         style = Stroke(width = coreStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
-
-                    val pulseStart = (routeShimmerT - 0.22f).coerceIn(0f, 1f)
-                    val pulseEnd = routeShimmerT.coerceIn(0f, 1f)
-                    val startIdx = (pulseStart * streetOffsets.lastIndex).toInt().coerceIn(0, streetOffsets.lastIndex)
-                    val endIdx = (pulseEnd * streetOffsets.lastIndex).toInt().coerceIn(0, streetOffsets.lastIndex)
-                    if (endIdx > startIdx) {
-                        val shimmerPath = Path().apply {
-                            moveTo(streetOffsets[startIdx].x, streetOffsets[startIdx].y)
-                            for (i in (startIdx + 1)..endIdx) {
-                                lineTo(streetOffsets[i].x, streetOffsets[i].y)
-                            }
-                        }
-                        drawPath(
-                            path = shimmerPath,
-                            color = BrandSkyTint.copy(alpha = 0.92f),
-                            style = Stroke(width = shimmerStrokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                    }
                 }
 
                 // Destination Square Pin (density-scaled)
@@ -2067,13 +2164,12 @@ private fun InteractiveCarrilloMapCanvas(
                     .clip(RoundedCornerShape(10.dp))
                     .background(Slate900.copy(alpha = 0.86f))
                     .border(0.8.dp, Slate700.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
-                    .then(
-                        if (onMapTap != null) {
-                            Modifier.clickable { onMapTap(landmark.latLng) }
-                        } else {
-                            Modifier
+                    .clickable {
+                        when {
+                            onLandmarkSelected != null -> onLandmarkSelected(landmark)
+                            onMapTap != null -> onMapTap(landmark.latLng)
                         }
-                    )
+                    }
                     .padding(horizontal = 7.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2081,7 +2177,7 @@ private fun InteractiveCarrilloMapCanvas(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(BrandBlue)
+                        .background(Slate300)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
@@ -2091,6 +2187,101 @@ private fun InteractiveCarrilloMapCanvas(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
+            }
+        }
+
+        // Real Supabase Commerces pins in fallback canvas
+        commerces.filter { ViaKaabValidation.isValidCoordinate(it.lat, it.lng) }.forEach { commerce ->
+            val pos = toOffset(LatLng(commerce.lat, commerce.lng))
+            if (pos.x in edgeMarginPx..(totalWidthPx - edgeMarginPx) &&
+                pos.y in minSafeYPx..maxSafeBottomPx
+            ) {
+                val key = "commerce_${commerce.id}"
+                val clamped = clampLabelOffset(
+                    desiredX = pos.x - 42f,
+                    desiredY = pos.y - 14f,
+                    sizeKey = key,
+                    fallbackWidthDp = 112.dp,
+                    fallbackHeightDp = 26.dp
+                )
+                Row(
+                    modifier = Modifier
+                        .onSizeChanged { labelSizes[key] = it }
+                        .offset { clamped }
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Slate900.copy(alpha = 0.92f))
+                        .border(1.dp, BrandEmerald.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                        .clickable {
+                            when {
+                                onCommerceSelected != null -> onCommerceSelected(commerce)
+                                onMapTap != null -> onMapTap(LatLng(commerce.lat, commerce.lng))
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Storefront,
+                        contentDescription = commerce.name,
+                        tint = BrandEmerald,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = commerce.name,
+                        color = PureWhite,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 110.dp)
+                    )
+                }
+            }
+        }
+
+        // Nearby Google Places pins in fallback canvas
+        nearbyPlaces.forEach { place ->
+            val pos = toOffset(place.latLng)
+            if (pos.x in edgeMarginPx..(totalWidthPx - edgeMarginPx) &&
+                pos.y in minSafeYPx..maxSafeBottomPx
+            ) {
+                val key = "nearby_${place.placeId}"
+                val clamped = clampLabelOffset(
+                    desiredX = pos.x - 40f,
+                    desiredY = pos.y - 14f,
+                    sizeKey = key,
+                    fallbackWidthDp = 108.dp,
+                    fallbackHeightDp = 24.dp
+                )
+                Row(
+                    modifier = Modifier
+                        .onSizeChanged { labelSizes[key] = it }
+                        .offset { clamped }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Slate900.copy(alpha = 0.9f))
+                        .border(1.dp, BrandAmber.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                        .clickable { onNearbyPlaceSelected?.invoke(place) }
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(BrandAmber)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = place.name,
+                        color = PureWhite,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 100.dp)
+                    )
+                }
             }
         }
 

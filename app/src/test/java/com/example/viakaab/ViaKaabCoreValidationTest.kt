@@ -219,4 +219,79 @@ class ViaKaabCoreValidationTest {
         assertEquals(40, ViaKaabValidation.applyStudentDiscount(50))
         assertTrue(com.example.viakaab.model.PaymentMethodType.entries.contains(com.example.viakaab.model.PaymentMethodType.CODI))
     }
+
+    @Test
+    fun `empty DriverMapUiState safely returns null activeRequest without divide by zero`() {
+        val emptyDriverState = com.example.viakaab.viewmodel.DriverMapUiState()
+        assertTrue(emptyDriverState.requestQueue.isEmpty())
+        assertNull(emptyDriverState.activeRequest)
+        com.example.viakaab.model.UserRole.entries.forEach { role ->
+            assertTrue(emptyDriverState.visibleRequestsFor(role).isEmpty())
+            assertNull(emptyDriverState.activeRequestFor(role))
+        }
+    }
+
+    @Test
+    fun `CarrilloCommerceCatalog starts empty without mock businesses`() {
+        com.example.viakaab.data.CarrilloCommerceCatalog.clear()
+        assertTrue(com.example.viakaab.data.CarrilloCommerceCatalog.commerces.isEmpty())
+        com.example.viakaab.model.EatsCategory.entries.forEach { category ->
+            assertTrue(com.example.viakaab.data.CarrilloCommerceCatalog.byCategory(category).isEmpty())
+        }
+        assertNull(com.example.viakaab.data.CarrilloCommerceCatalog.findById("store_cafeteria_kiosco"))
+        assertNull(com.example.viakaab.data.CarrilloCommerceCatalog.findById(""))
+    }
+
+    @Test
+    fun `findBestMatch does not hijack street addresses containing landmark substrings`() {
+        assertNull(VerifiedLocationCatalog.findBestMatch("Calle 66 Col. Cecilio Chi"))
+        assertNull(VerifiedLocationCatalog.findBestMatch("Farmacia del Centro"))
+        assertNull(VerifiedLocationCatalog.findBestMatch("Calle 50 por 61 Centro"))
+        assertNull(VerifiedLocationCatalog.findBestMatch("Frente al hospital"))
+
+        val exactWithCity = VerifiedLocationCatalog.findBestMatch("Parque Principal, Felipe Carrillo Puerto")
+        assertNotNull(exactWithCity)
+        assertEquals("fcp_centro", exactWithCity?.id)
+    }
+
+    @Test
+    fun `CarrilloCommerceCatalog tracks commerces and Supabase error states cleanly`() {
+        val catalog = com.example.viakaab.data.CarrilloCommerceCatalog
+        catalog.clear()
+        assertNull(catalog.errorFlow.value)
+
+        catalog.setError("La tabla 'commerces' aún no existe en Supabase.")
+        assertEquals("La tabla 'commerces' aún no existe en Supabase.", catalog.errorFlow.value)
+
+        val sampleStore = com.example.viakaab.model.LocalCommerce(
+            id = "real_supabase_store_1",
+            name = "Panadería Real",
+            category = com.example.viakaab.model.EatsCategory.ANTOJITOS,
+            neighborhood = "Centro",
+            deliveryTimeLabel = "15-20 min",
+            deliveryFeeMxn = 25,
+            rating = "4.9",
+            lat = 19.5780,
+            lng = -88.0450,
+            accentColor = com.example.viakaab.ui.theme.BrandEmerald,
+            subtitle = "Pan artesanal y café",
+            products = emptyList()
+        )
+        catalog.updateCommerces(listOf(sampleStore))
+        assertNull(catalog.errorFlow.value)
+        assertEquals(1, catalog.commerces.size)
+        assertEquals("Panadería Real", catalog.findById("real_supabase_store_1")?.name)
+
+        catalog.clear()
+        assertTrue(catalog.commerces.isEmpty())
+    }
+
+    @Test
+    fun `PassengerMapUiState defaults and validation contract are accurate`() {
+        val initial = com.example.viakaab.viewmodel.PassengerMapUiState()
+        assertNull(initial.destinationLatLng)
+        assertTrue(initial.destinationPredictions.isEmpty())
+        assertNull(initial.addressSearchNotice)
+        assertTrue(initial.isUsingRealTimeLocation)
+    }
 }

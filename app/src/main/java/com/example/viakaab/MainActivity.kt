@@ -92,7 +92,7 @@ fun ViaKaabAppNavigation(
 
     val sessionRepository = remember { SessionRepository(context) }
     val supabaseRepository = remember { SupabaseRepository() }
-    val mapsRepository = remember { GoogleMapsRepository() }
+    val mapsRepository = remember { GoogleMapsRepository(context.applicationContext) }
     val appStore = remember { ViaKaabAppStore(sessionRepository) }
 
     val authViewModel = remember { AuthViewModel(sessionRepository, supabaseRepository) }

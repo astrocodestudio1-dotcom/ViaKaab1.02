@@ -79,6 +79,8 @@ data class PassengerMapUiState(
     val originValidationError: String? = null,
     val pickupPredictions: List<GooglePlacePrediction> = emptyList(),
     val destinationPredictions: List<GooglePlacePrediction> = emptyList(),
+    val pickupSearchNotice: String? = null,
+    val addressSearchNotice: String? = null,
     val nearbyPlaces: List<GoogleNearbyPlace> = emptyList(),
     val selectedNearbyCategory: String = "",
     val isLoadingNearbyPlaces: Boolean = false,
@@ -103,7 +105,7 @@ data class PassengerMapUiState(
 data class DriverMapUiState(
     val isOnline: Boolean = true,
     val tripStage: DriverTripStage = DriverTripStage.OFFER_AVAILABLE,
-    val requestQueue: List<DriverRideRequest> = defaultRequests(),
+    val requestQueue: List<DriverRideRequest> = emptyList(),
     val selectedFeedFilter: DriverFeedFilter = DriverFeedFilter.ALL,
     val selectedRequestId: String = "",
     val currentRequestIndex: Int = 0,
@@ -139,6 +141,7 @@ data class DriverMapUiState(
     val toastMessage: String? = null
 ) {
     fun visibleRequestsFor(role: UserRole): List<DriverRideRequest> {
+        if (requestQueue.isEmpty()) return emptyList()
         val roleFiltered = when (role) {
             UserRole.DRIVER -> requestQueue.filter { !it.isDeliveryOrCommerce }
             UserRole.DELIVERY -> requestQueue.filter { it.isDeliveryOrCommerce }
@@ -152,155 +155,19 @@ data class DriverMapUiState(
         return roleFiltered.ifEmpty { requestQueue }
     }
 
-    fun activeRequestFor(role: UserRole): DriverRideRequest {
+    fun activeRequestFor(role: UserRole): DriverRideRequest? {
         val visible = visibleRequestsFor(role)
+        if (visible.isEmpty()) return null
         if (selectedRequestId.isNotBlank()) {
             visible.firstOrNull { it.id == selectedRequestId }?.let { return it }
         }
-        return visible.getOrElse(currentRequestIndex % visible.size) { visible.first() }
+        val safeIdx = currentRequestIndex.coerceAtLeast(0) % visible.size
+        return visible.getOrNull(safeIdx) ?: visible.firstOrNull()
     }
 
-    val activeRequest: DriverRideRequest
+    val activeRequest: DriverRideRequest?
         get() = activeRequestFor(UserRole.BOTH)
 }
-
-private fun defaultRequests(): List<DriverRideRequest> = listOf(
-    DriverRideRequest(
-        id = "req_pass_1",
-        origin = "Parque Principal Centro",
-        destination = "TecNM Carrillo Puerto",
-        fareMxn = 45,
-        passengerName = "María G.",
-        distanceKm = "1.8 km",
-        startLat = 19.5775,
-        startLng = -88.0453,
-        endLat = 19.5850,
-        endLng = -88.0410,
-        serviceTypeLabel = "Viaje Estándar",
-        requestCategory = DriverRequestCategory.PASSENGER_RIDE,
-        passengerRatingLabel = "★ 4.9"
-    ),
-    DriverRideRequest(
-        id = "req_eats_cafe",
-        origin = "Cafetería El Kiosco Maya (Centro)",
-        destination = "TecNM Felipe Carrillo Puerto",
-        fareMxn = 30,
-        passengerName = "Andrea V.",
-        distanceKm = "1.7 km",
-        startLat = 19.5776,
-        startLng = -88.0452,
-        endLat = 19.5850,
-        endLng = -88.0410,
-        serviceTypeLabel = "Cafetería · ViaKaab Eats",
-        requestCategory = DriverRequestCategory.FOOD_ORDER,
-        orderDetails = "2x Frappé Horchata Espresso, 1x Club Sándwich + Papas",
-        passengerRatingLabel = "★ 5.0",
-        pickupCode = "4821",
-        deliveryCode = "7394"
-    ),
-    DriverRideRequest(
-        id = "req_pass_2",
-        origin = "Terminal ADO",
-        destination = "Hospital General",
-        fareMxn = 40,
-        passengerName = "Carlos M.",
-        distanceKm = "1.4 km",
-        startLat = 19.5790,
-        startLng = -88.0440,
-        endLat = 19.5720,
-        endLng = -88.0490,
-        serviceTypeLabel = "Viaje Estándar",
-        requestCategory = DriverRequestCategory.PASSENGER_RIDE,
-        passengerRatingLabel = "★ 4.8"
-    ),
-    DriverRideRequest(
-        id = "req_eats_fonda",
-        origin = "Fonda La Mestiza FCP (Calle 65)",
-        destination = "Col. Emiliano Zapata",
-        fareMxn = 28,
-        passengerName = "José Luis K.",
-        distanceKm = "1.3 km",
-        startLat = 19.5768,
-        startLng = -88.0442,
-        endLat = 19.5830,
-        endLng = -88.0380,
-        serviceTypeLabel = "Fonda / Restaurante",
-        requestCategory = DriverRequestCategory.FOOD_ORDER,
-        orderDetails = "1x Comida Corrida Poc Chuc, 1x Agua de Chaya 1 L",
-        passengerRatingLabel = "★ 4.9",
-        pickupCode = "3158",
-        deliveryCode = "6249"
-    ),
-    DriverRideRequest(
-        id = "req_eats_farmacia",
-        origin = "Farmacia Yza Carrillo (Av. Benito Juárez)",
-        destination = "Col. Jesús Martínez Ross",
-        fareMxn = 25,
-        passengerName = "Elena C.",
-        distanceKm = "1.1 km",
-        startLat = 19.5772,
-        startLng = -88.0446,
-        endLat = 19.5812,
-        endLng = -88.0415,
-        serviceTypeLabel = "Farmacia Express",
-        requestCategory = DriverRequestCategory.PHARMACY_ORDER,
-        orderDetails = "1x Paracetamol 500mg, 2x Suero Electrolit 625ml",
-        passengerRatingLabel = "★ 5.0",
-        pickupCode = "5904",
-        deliveryCode = "8172"
-    ),
-    DriverRideRequest(
-        id = "req_eats_super",
-        origin = "Chedraui Felipe Carrillo Puerto",
-        destination = "Col. Cecilio Chi",
-        fareMxn = 35,
-        passengerName = "Familia Poot",
-        distanceKm = "2.2 km",
-        startLat = 19.5825,
-        startLng = -88.0418,
-        endLat = 19.5745,
-        endLng = -88.0470,
-        serviceTypeLabel = "Supermercado / Despensa",
-        requestCategory = DriverRequestCategory.SUPERMARKET_ORDER,
-        orderDetails = "1x Reja de Huevo 30 pzas, 1x Garrafón 20L, 2x Leche 1L",
-        passengerRatingLabel = "★ 4.9",
-        pickupCode = "2647",
-        deliveryCode = "9418"
-    ),
-    DriverRideRequest(
-        id = "req_pass_3",
-        origin = "Col. Cecilio Chi",
-        destination = "Centro · Banco / Parque",
-        fareMxn = 35,
-        passengerName = "Don Roberto C.",
-        distanceKm = "1.2 km",
-        startLat = 19.5745,
-        startLng = -88.0470,
-        endLat = 19.5775,
-        endLng = -88.0453,
-        serviceTypeLabel = "Asistencia Adulto Mayor",
-        requestCategory = DriverRequestCategory.PASSENGER_RIDE,
-        passengerRatingLabel = "★ 5.0"
-    ),
-    DriverRideRequest(
-        id = "req_parcel_1",
-        origin = "Mercado Municipal Benito Juárez",
-        destination = "Col. Emiliano Zapata",
-        fareMxn = 35,
-        passengerName = "Lucía P.",
-        distanceKm = "1.1 km",
-        startLat = 19.5760,
-        startLng = -88.0430,
-        endLat = 19.5830,
-        endLng = -88.0380,
-        serviceTypeLabel = "Envío de Paquete",
-        requestCategory = DriverRequestCategory.PARCEL_DELIVERY,
-        orderDetails = "Paquete mediano · Entregar a recepción",
-        passengerRatingLabel = "★ 4.8",
-        pickupCode = "7083",
-        deliveryCode = "4562"
-    )
-)
 
 class MapViewModel(
     private val sessionRepository: SessionRepository,
@@ -328,7 +195,7 @@ class MapViewModel(
     private val _mapLayerMode = MutableStateFlow(GoogleMapLayerMode.DARK_NOCTURNE)
     val mapLayerMode: StateFlow<GoogleMapLayerMode> = _mapLayerMode.asStateFlow()
 
-    private val _isTrafficEnabled = MutableStateFlow(true)
+    private val _isTrafficEnabled = MutableStateFlow(false)
     val isTrafficEnabled: StateFlow<Boolean> = _isTrafficEnabled.asStateFlow()
 
     private var geocodeJob: Job? = null
@@ -560,24 +427,30 @@ class MapViewModel(
                     else "Buscando dirección de recogida..."
                 ),
                 originValidationError = null,
+                pickupSearchNotice = null,
                 pickupPredictions = if (trimmed.length < 2) emptyList() else it.pickupPredictions,
                 streetRoutePoints = emptyList(),
                 routeOptions = emptyList(),
                 selectedRouteIndex = 0,
                 routeState = RouteState.Idle,
+                isCalculatingRoute = false,
                 routeErrorMessage = null
             )
         }
         if (trimmed.length >= 2) {
             pickupGeocodeJob = viewModelScope.launch {
                 delay(320)
-                val predictions = mapsRepository.searchPlacesAutocomplete(
+                val searchRes = mapsRepository.searchPlacesAutocompleteWithStatus(
                     query = trimmed,
                     biasLatLng = _passengerState.value.userLatLng
                 )
+                val predictions = searchRes.predictions
                 _passengerState.update { state ->
-                    if (state.isUsingRealTimeLocation) state
-                    else state.copy(pickupPredictions = predictions)
+                    if (state.isUsingRealTimeLocation || state.pickupText.trim() != trimmed) state
+                    else state.copy(
+                        pickupPredictions = predictions,
+                        pickupSearchNotice = searchRes.diagnosticMessage
+                    )
                 }
                 if (trimmed.length >= 3) {
                     val geocodeRes = mapsRepository.geocodeAddress(trimmed)
@@ -585,7 +458,9 @@ class MapViewModel(
                         val resolvedPickup = LatLng(result.lat, result.lng)
                         var destToRoute: LatLng? = null
                         _passengerState.update { state ->
-                            if (state.isUsingRealTimeLocation) return@update state
+                            if (state.isUsingRealTimeLocation || state.pickupText.trim() != trimmed) {
+                                return@update state
+                            }
                             val dest = state.destinationLatLng
                             destToRoute = dest
                             val distKm = dest?.let { mapsRepository.calculateDistanceKm(resolvedPickup, it) }
@@ -606,7 +481,7 @@ class MapViewModel(
                         destToRoute?.let { refreshPassengerStreetRoute(resolvedPickup, it) }
                     }.onFailure { err ->
                         _passengerState.update { state ->
-                            if (state.isUsingRealTimeLocation) state
+                            if (state.isUsingRealTimeLocation || state.pickupText.trim() != trimmed) state
                             else state.copy(
                                 customPickupLatLng = null,
                                 originValidationError = if (predictions.isEmpty()) {
@@ -736,57 +611,83 @@ class MapViewModel(
     }
 
     fun updateDestination(value: String) {
+        geocodeJob?.cancel()
+        passengerRouteJob?.cancel()
+        val trimmed = value.trim()
         _passengerState.update {
             it.copy(
                 destinationText = value,
-                destinationPredictions = if (value.trim().length < 2) emptyList() else it.destinationPredictions,
+                destinationLatLng = null,
+                destinationMarkerTitle = "",
+                destinationPredictions = if (trimmed.length < 2) emptyList() else it.destinationPredictions,
+                addressSearchNotice = null,
+                estimatedDistanceKm = null,
+                suggestedFareMxn = null,
                 streetRoutePoints = emptyList(),
                 routeOptions = emptyList(),
                 selectedRouteIndex = 0,
+                routeState = RouteState.Idle,
+                isCalculatingRoute = false,
                 routeErrorMessage = null
             )
         }
-        geocodeJob?.cancel()
-        val trimmed = value.trim()
         if (trimmed.length >= 2) {
             geocodeJob = viewModelScope.launch {
                 delay(300)
-                val predictions = mapsRepository.searchPlacesAutocomplete(
+                val searchRes = mapsRepository.searchPlacesAutocompleteWithStatus(
                     query = trimmed,
                     biasLatLng = _passengerState.value.effectivePickupLatLng
                 )
-                _passengerState.update { it.copy(destinationPredictions = predictions) }
+                val predictions = searchRes.predictions
+                _passengerState.update { state ->
+                    if (state.destinationText.trim() != trimmed) state
+                    else state.copy(
+                        destinationPredictions = predictions,
+                        addressSearchNotice = searchRes.diagnosticMessage
+                    )
+                }
 
                 if (trimmed.length >= 3) {
                     val geocodeRes = mapsRepository.geocodeAddress(trimmed)
                     geocodeRes.onSuccess { result ->
                         val destLatLng = LatLng(result.lat, result.lng)
-                        val origin = _passengerState.value.effectivePickupLatLng
-                        val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
-                        val suggested = distKm?.let {
-                            mapsRepository.suggestFareMxn(
-                                it,
-                                _passengerState.value.selectedMode,
-                                _passengerState.value.isStudentDiscountActive
-                            )
-                        }
-                        _passengerState.update {
-                            it.copy(
+                        var originForRoute: LatLng? = null
+                        _passengerState.update { state ->
+                            if (state.destinationText.trim() != trimmed) return@update state
+                            val origin = state.effectivePickupLatLng
+                            originForRoute = origin
+                            val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
+                            val suggested = distKm?.let {
+                                mapsRepository.suggestFareMxn(
+                                    it,
+                                    state.selectedMode,
+                                    state.isStudentDiscountActive
+                                )
+                            }
+                            state.copy(
                                 destinationLatLng = destLatLng,
                                 destinationMarkerTitle = "Destino: ${result.formattedAddress}",
                                 estimatedDistanceKm = distKm,
                                 suggestedFareMxn = suggested,
-                                fareOfferText = if (it.fareOfferText.isBlank() && suggested != null) suggested.toString() else it.fareOfferText,
+                                fareOfferText = if (state.fareOfferText.isBlank() && suggested != null) {
+                                    suggested.toString()
+                                } else {
+                                    state.fareOfferText
+                                },
                                 routeErrorMessage = null
                             )
                         }
                         syncStorePassengerState()
-                        if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
-                            refreshPassengerStreetRoute(origin, destLatLng)
+                        val safeOrigin = originForRoute
+                        if (safeOrigin != null && ViaKaabValidation.isValidLatLng(safeOrigin) &&
+                            _passengerState.value.destinationText.trim() == trimmed
+                        ) {
+                            refreshPassengerStreetRoute(safeOrigin, destLatLng)
                         }
                     }.onFailure { err ->
-                        _passengerState.update {
-                            it.copy(
+                        _passengerState.update { state ->
+                            if (state.destinationText.trim() != trimmed) state
+                            else state.copy(
                                 destinationLatLng = null,
                                 destinationMarkerTitle = "",
                                 estimatedDistanceKm = null,
@@ -797,7 +698,7 @@ class MapViewModel(
                                 routeState = RouteState.Error(err.message ?: "Destino no encontrado."),
                                 isCalculatingRoute = false,
                                 routeErrorMessage = if (predictions.isEmpty()) {
-                                    err.message ?: "No se encontró el destino. Elige un punto verificado o toca el mapa."
+                                    err.message ?: "No se encontró el destino. Elige una sugerencia o toca el mapa."
                                 } else {
                                     null
                                 }
@@ -805,24 +706,11 @@ class MapViewModel(
                         }
                         syncStorePassengerState()
                     }
+                } else {
+                    syncStorePassengerState()
                 }
             }
-        } else if (trimmed.isEmpty()) {
-            _passengerState.update {
-                it.copy(
-                    destinationLatLng = null,
-                    destinationMarkerTitle = "",
-                    destinationPredictions = emptyList(),
-                    estimatedDistanceKm = null,
-                    suggestedFareMxn = null,
-                    streetRoutePoints = emptyList(),
-                    routeOptions = emptyList(),
-                    selectedRouteIndex = 0,
-                    routeState = RouteState.Idle,
-                    isCalculatingRoute = false,
-                    routeErrorMessage = null
-                )
-            }
+        } else {
             syncStorePassengerState()
         }
     }
@@ -847,6 +735,7 @@ class MapViewModel(
                         destinationLatLng = destLatLng,
                         destinationMarkerTitle = "Destino: ${result.formattedAddress}",
                         destinationPredictions = emptyList(),
+                        addressSearchNotice = null,
                         estimatedDistanceKm = distKm,
                         suggestedFareMxn = suggested,
                         fareOfferText = suggested?.toString() ?: it.fareOfferText,
@@ -943,6 +832,7 @@ class MapViewModel(
                 destinationLatLng = destLatLng,
                 destinationMarkerTitle = "Destino: ${place.name}",
                 destinationPredictions = emptyList(),
+                addressSearchNotice = null,
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
                 fareOfferText = suggested?.toString() ?: it.fareOfferText,
@@ -950,6 +840,42 @@ class MapViewModel(
                 routeOptions = emptyList(),
                 selectedRouteIndex = 0,
                 routeErrorMessage = null
+            )
+        }
+        syncStorePassengerState()
+        if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
+            refreshPassengerStreetRoute(origin, destLatLng)
+        }
+    }
+
+    fun selectCommerceOnMap(commerce: LocalCommerce) {
+        geocodeJob?.cancel()
+        val origin = _passengerState.value.effectivePickupLatLng
+        val destLatLng = LatLng(commerce.lat, commerce.lng)
+        if (!ViaKaabValidation.isValidLatLng(destLatLng)) return
+        val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, destLatLng) }
+        val suggested = distKm?.let {
+            mapsRepository.suggestFareMxn(
+                it,
+                _passengerState.value.selectedMode,
+                _passengerState.value.isStudentDiscountActive
+            )
+        }
+        _passengerState.update {
+            it.copy(
+                destinationText = commerce.name,
+                destinationLatLng = destLatLng,
+                destinationMarkerTitle = "Comercio: ${commerce.name}",
+                destinationPredictions = emptyList(),
+                addressSearchNotice = null,
+                estimatedDistanceKm = distKm,
+                suggestedFareMxn = suggested,
+                fareOfferText = suggested?.toString() ?: it.fareOfferText,
+                streetRoutePoints = emptyList(),
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
+                routeErrorMessage = null,
+                toastMessage = "Comercio seleccionado: ${commerce.name}"
             )
         }
         syncStorePassengerState()
@@ -976,6 +902,7 @@ class MapViewModel(
                 destinationLatLng = latLng,
                 destinationMarkerTitle = "Destino: $poiName",
                 destinationPredictions = emptyList(),
+                addressSearchNotice = null,
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
                 fareOfferText = suggested?.toString() ?: it.fareOfferText,
@@ -1076,6 +1003,7 @@ class MapViewModel(
                 destinationLatLng = landmark.latLng,
                 destinationMarkerTitle = "Destino: ${landmark.label}",
                 destinationPredictions = emptyList(),
+                addressSearchNotice = null,
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
                 fareOfferText = suggested?.toString() ?: it.fareOfferText,
@@ -1287,8 +1215,8 @@ class MapViewModel(
             val activeReq = dState.activeRequestFor(role)
             val updatedQueue = recomputeQueueDistances(dState.requestQueue, newLatLng)
 
-            if (dState.tripStage == DriverTripStage.HEADING_TO_PICKUP ||
-                dState.tripStage == DriverTripStage.TRIP_IN_PROGRESS
+            if (activeReq != null && (dState.tripStage == DriverTripStage.HEADING_TO_PICKUP ||
+                dState.tripStage == DriverTripStage.TRIP_IN_PROGRESS)
             ) {
                 val target = if (dState.tripStage == DriverTripStage.HEADING_TO_PICKUP) {
                     LatLng(activeReq.startLat, activeReq.startLng)
@@ -1472,6 +1400,7 @@ class MapViewModel(
 
     fun onMapTapped(latLng: LatLng) {
         if (!ViaKaabValidation.isValidLatLng(latLng)) return
+        geocodeJob?.cancel()
         val origin = _passengerState.value.effectivePickupLatLng
         val distKm = origin?.let { mapsRepository.calculateDistanceKm(it, latLng) }
         val suggested = distKm?.let {
@@ -1485,10 +1414,14 @@ class MapViewModel(
             it.copy(
                 destinationLatLng = latLng,
                 destinationMarkerTitle = "Punto seleccionado en mapa",
+                destinationPredictions = emptyList(),
+                addressSearchNotice = null,
                 estimatedDistanceKm = distKm,
                 suggestedFareMxn = suggested,
                 fareOfferText = if (it.fareOfferText.isBlank() && suggested != null) suggested.toString() else it.fareOfferText,
                 streetRoutePoints = emptyList(),
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
                 routeErrorMessage = null
             )
         }
@@ -1496,9 +1429,18 @@ class MapViewModel(
         if (origin != null && ViaKaabValidation.isValidLatLng(origin)) {
             refreshPassengerStreetRoute(origin, latLng)
         }
-        viewModelScope.launch {
+        geocodeJob = viewModelScope.launch {
             val address = mapsRepository.reverseGeocode(latLng.latitude, latLng.longitude)
-            _passengerState.update { it.copy(destinationText = address) }
+            _passengerState.update { state ->
+                if (state.destinationLatLng == latLng) {
+                    state.copy(
+                        destinationText = address,
+                        destinationMarkerTitle = "Destino: $address"
+                    )
+                } else {
+                    state
+                }
+            }
             syncStorePassengerState()
         }
     }
@@ -1646,7 +1588,13 @@ class MapViewModel(
         val itemsSubtotal = cartItems.sumOf { it.lineTotalMxn }
         val totalMxn = itemsSubtotal + commerce.deliveryFeeMxn
         val itemsSummary = cartItems.joinToString(", ") { "${it.quantity}x ${it.product.name}" }
-        val cleanDest = deliveryAddress.trim().ifBlank { VerifiedLocationCatalog.mapCenterFcp.name }
+        val cleanDest = deliveryAddress.trim()
+        if (cleanDest.isEmpty()) {
+            _passengerState.update {
+                it.copy(toastMessage = "Ingresa una dirección exacta de entrega")
+            }
+            return
+        }
         val storeOrigin = "${commerce.name} (${commerce.neighborhood})"
         val noteSuffix = orderNotes.trim().takeIf { it.isNotEmpty() }?.let { " · Nota: $it" }.orEmpty()
 
@@ -1925,7 +1873,18 @@ class MapViewModel(
         val timeNow = SimpleDateFormat("HH:mm:ss", Locale.forLanguageTag("es-MX")).format(Date())
         _driverState.update { state ->
             val visible = state.visibleRequestsFor(role)
-            val currentIdx = visible.indexOfFirst { it.id == state.activeRequestFor(role).id }
+            if (visible.isEmpty()) {
+                return@update state.copy(
+                    selectedRequestId = "",
+                    currentRequestIndex = 0,
+                    previewRoutePoints = emptyList(),
+                    driverRouteErrorMessage = null,
+                    autoCycleSecondsLeft = state.autoCycleTotalSeconds,
+                    feedLastUpdatedLabel = "Actualizado · $timeNow"
+                )
+            }
+            val activeId = state.activeRequestFor(role)?.id
+            val currentIdx = visible.indexOfFirst { it.id == activeId }
                 .coerceAtLeast(0)
             val nextIdx = (currentIdx + 1) % visible.size
             val nextReq = visible[nextIdx]
@@ -1944,11 +1903,13 @@ class MapViewModel(
         val role = sessionRepository.session.value.role
         val current = _driverState.value
         val hasOpenModal = appStore.state.value.activeModal != null
+        val visible = current.visibleRequestsFor(role)
         if (!role.isDriverRole ||
             !current.isOnline ||
             current.tripStage != DriverTripStage.OFFER_AVAILABLE ||
             current.isAutoRefreshPaused ||
-            hasOpenModal
+            hasOpenModal ||
+            visible.size <= 1
         ) {
             return
         }
@@ -2015,7 +1976,7 @@ class MapViewModel(
         val parsed = amount.toIntOrNull() ?: return
         val role = sessionRepository.session.value.role
         _driverState.update { state ->
-            val targetId = state.activeRequestFor(role).id
+            val targetId = state.activeRequestFor(role)?.id ?: return@update state
             val updatedQueue = state.requestQueue.map { req ->
                 if (req.id == targetId) req.copy(fareMxn = parsed) else req
             }
@@ -2030,12 +1991,21 @@ class MapViewModel(
         val role = sessionRepository.session.value.role
         _driverState.update { state ->
             val visible = state.visibleRequestsFor(role)
-            val currentIdx = visible.indexOfFirst { it.id == state.activeRequestFor(role).id }
+            if (visible.isEmpty()) {
+                return@update state.copy(
+                    selectedRequestId = "",
+                    currentRequestIndex = 0,
+                    previewRoutePoints = emptyList()
+                )
+            }
+            val activeId = state.activeRequestFor(role)?.id
+            val currentIdx = visible.indexOfFirst { it.id == activeId }
                 .coerceAtLeast(0)
-            val nextReq = visible[(currentIdx + 1) % visible.size]
+            val nextIdx = (currentIdx + 1) % visible.size
+            val nextReq = visible[nextIdx]
             state.copy(
                 selectedRequestId = nextReq.id,
-                currentRequestIndex = (currentIdx + 1) % visible.size,
+                currentRequestIndex = nextIdx,
                 tripStage = DriverTripStage.OFFER_AVAILABLE,
                 pickupCodeVerified = false,
                 deliveryCodeVerified = false,
@@ -2047,7 +2017,7 @@ class MapViewModel(
 
     fun startDriverRoute() {
         val role = sessionRepository.session.value.role
-        val req = _driverState.value.activeRequestFor(role)
+        val req = _driverState.value.activeRequestFor(role) ?: return
         val driverDisplay = sessionRepository.session.value.effectiveDisplayName
         val vehicle = sessionRepository.vehicleInfo.value
         val vehicleLabel = if (vehicle.isRegistered) {
@@ -2065,12 +2035,7 @@ class MapViewModel(
             // If driver GPS isn't locked or is already on top of pickup, show route from pickup or nearby GPS
             currentDriverPos ?: pickupPos
         }
-        val routeTarget = if (mapsRepository.calculateDistanceMeters(routeOrigin, pickupPos) < 25.0) {
-            // Already at pickup point: pre-load full leg or pickup anchor
-            pickupPos
-        } else {
-            pickupPos
-        }
+        val routeTarget = pickupPos
 
         _driverState.update {
             it.copy(
@@ -2121,7 +2086,7 @@ class MapViewModel(
     fun forceRecalculateDriverRoute() {
         val role = sessionRepository.session.value.role
         val state = _driverState.value
-        val req = state.activeRequestFor(role)
+        val req = state.activeRequestFor(role) ?: return
         val target = when (state.tripStage) {
             DriverTripStage.HEADING_TO_PICKUP -> LatLng(req.startLat, req.startLng)
             DriverTripStage.TRIP_IN_PROGRESS -> LatLng(req.endLat, req.endLng)
@@ -2134,7 +2099,7 @@ class MapViewModel(
 
     fun verifyPickupCodeAndStartDelivery(enteredCode: String): Boolean {
         val role = sessionRepository.session.value.role
-        val currentReq = _driverState.value.activeRequestFor(role)
+        val currentReq = _driverState.value.activeRequestFor(role) ?: return false
         val expected = currentReq.pickupCode.trim()
         if (expected.isNotEmpty() && enteredCode.trim() != expected) {
             return false
@@ -2167,7 +2132,7 @@ class MapViewModel(
 
     fun verifyDeliveryCodeAndComplete(enteredCode: String): Boolean {
         val role = sessionRepository.session.value.role
-        val currentReq = _driverState.value.activeRequestFor(role)
+        val currentReq = _driverState.value.activeRequestFor(role) ?: return false
         val expected = currentReq.deliveryCode.trim()
         if (expected.isNotEmpty() && enteredCode.trim() != expected) {
             return false
@@ -2179,7 +2144,7 @@ class MapViewModel(
     fun advanceDriverTripStage() {
         val role = sessionRepository.session.value.role
         val state = _driverState.value
-        val currentReq = state.activeRequestFor(role)
+        val currentReq = state.activeRequestFor(role) ?: return
         when (state.tripStage) {
             DriverTripStage.OFFER_AVAILABLE -> startDriverRoute()
             DriverTripStage.HEADING_TO_PICKUP -> {
@@ -2235,19 +2200,21 @@ class MapViewModel(
             }
         }
         _driverState.update { state ->
-            val visible = state.visibleRequestsFor(role)
-            val curIdx = visible.indexOfFirst { it.id == currentReq.id }.coerceAtLeast(0)
-            val nextReq = visible[(curIdx + 1) % visible.size]
+            val remainingQueue = state.requestQueue.filterNot { it.id == currentReq.id }
+            val tempState = state.copy(requestQueue = remainingQueue)
+            val nextReq = tempState.visibleRequestsFor(role).firstOrNull()
             state.copy(
+                requestQueue = remainingQueue,
                 tripStage = DriverTripStage.OFFER_AVAILABLE,
-                selectedRequestId = nextReq.id,
-                currentRequestIndex = (curIdx + 1) % visible.size,
+                selectedRequestId = nextReq?.id.orEmpty(),
+                currentRequestIndex = 0,
                 completedTripsToday = state.completedTripsToday + 1,
                 earningsTodayMxn = state.earningsTodayMxn + fare,
                 activeStreetRoute = null,
                 driverRouteState = RouteState.Idle,
                 driverRouteErrorMessage = null,
                 displayedRoutePoints = emptyList(),
+                previewRoutePoints = emptyList(),
                 nextInstructionText = "",
                 nextTurnDistanceLabel = "",
                 remainingRouteDistanceLabel = "",
@@ -2267,6 +2234,15 @@ class MapViewModel(
     private fun refreshDriverPreviewRoute() {
         val role = sessionRepository.session.value.role
         val req = _driverState.value.activeRequestFor(role)
+        if (req == null) {
+            _driverState.update {
+                it.copy(
+                    previewRoutePoints = emptyList(),
+                    driverRouteErrorMessage = null
+                )
+            }
+            return
+        }
         fetchDriverPreviewRoute(LatLng(req.startLat, req.startLng), LatLng(req.endLat, req.endLng))
     }
 

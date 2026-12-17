@@ -39,13 +39,13 @@ private val ViaKaabDarkColorScheme = darkColorScheme(
 )
 
 private val ViaKaabLightColorScheme = lightColorScheme(
-    primary = Slate900,
+    primary = BrandEmerald,
     onPrimary = PureWhite,
     primaryContainer = BrandSkyTint,
     onPrimaryContainer = Slate900,
-    secondary = BrandSky,
+    secondary = BrandBlue,
     onSecondary = PureWhite,
-    tertiary = BrandEmerald,
+    tertiary = BrandSky,
     onTertiary = PureWhite,
     background = LightSurface,
     onBackground = Slate900,
@@ -53,6 +53,13 @@ private val ViaKaabLightColorScheme = lightColorScheme(
     onSurface = Slate900,
     surfaceVariant = Slate200,
     onSurfaceVariant = Slate600,
+    surfaceContainerLowest = PureWhite,
+    surfaceContainerLow = LightSurface,
+    surfaceContainer = Slate200,
+    surfaceContainerHigh = Slate200,
+    surfaceContainerHighest = Slate300,
+    outline = Slate400,
+    outlineVariant = Slate200,
     error = BrandRed,
     onError = PureWhite
 )

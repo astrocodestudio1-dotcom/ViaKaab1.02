@@ -2,7 +2,9 @@ package com.example.viakaab.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Refresh
@@ -112,6 +115,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -119,7 +123,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.viakaab.data.VerifiedLocationCatalog
 import com.example.viakaab.model.DriverFeedFilter
 import com.example.viakaab.model.DriverRequestCategory
 import com.example.viakaab.model.DriverRideRequest
@@ -157,6 +165,7 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.GoogleMap
 import com.google.android.gms.maps.model.LatLng
+import com.google.android.gms.tasks.CancellationTokenSource
 
 @SuppressLint("MissingPermission")
 @Composable
@@ -184,36 +193,46 @@ fun DriverMapScreen(
         LocationServices.getFusedLocationProviderClient(context)
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    fun checkDriverLocationPermission(): Boolean {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return fineGranted || coarseGranted
+    }
+
     var hasLocationPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED
+        mutableStateOf(checkDriverLocationPermission())
+    }
+
+    fun applyDriverLocation(lat: Double, lng: Double, bearing: Float?, accuracy: Float?) {
+        if (!ViaKaabValidation.isValidCoordinate(lat, lng)) return
+        mapViewModel.onDriverLocationResolved(
+            lat = lat,
+            lng = lng,
+            gpsBearing = bearing,
+            accuracyMeters = accuracy
+        )
+        googleMapRef?.animateCamera(
+            CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 15.6f)
         )
     }
 
-    fun fetchDriverLocation() {
-        if (!hasLocationPermission) {
-            mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
-            return
-        }
-        fusedLocationClient.lastLocation
-            .addOnSuccessListener { location ->
-                if (location != null) {
-                    val bearing = if (location.hasBearing()) location.bearing else null
-                    val accuracy = if (location.hasAccuracy()) location.accuracy else null
-                    mapViewModel.onDriverLocationResolved(
-                        lat = location.latitude,
-                        lng = location.longitude,
-                        gpsBearing = bearing,
-                        accuracyMeters = accuracy
-                    )
-                    googleMapRef?.animateCamera(
-                        CameraUpdateFactory.newLatLngZoom(
-                            LatLng(location.latitude, location.longitude),
-                            15.6f
-                        )
+    fun requestFreshDriverLocation() {
+        val tokenSource = CancellationTokenSource()
+        fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, tokenSource.token)
+            .addOnSuccessListener { fresh ->
+                if (fresh != null && ViaKaabValidation.isValidCoordinate(fresh.latitude, fresh.longitude)) {
+                    applyDriverLocation(
+                        lat = fresh.latitude,
+                        lng = fresh.longitude,
+                        bearing = if (fresh.hasBearing()) fresh.bearing else null,
+                        accuracy = if (fresh.hasAccuracy()) fresh.accuracy else null
                     )
                 } else {
                     mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
@@ -221,6 +240,41 @@ fun DriverMapScreen(
             }
             .addOnFailureListener {
                 mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
+            }
+    }
+
+    fun fetchDriverLocation() {
+        val grantedNow = checkDriverLocationPermission()
+        hasLocationPermission = grantedNow
+        if (!grantedNow) {
+            mapViewModel.onDriverLocationUnavailable(permissionDenied = true)
+            return
+        }
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val providerEnabled = locationManager == null ||
+            runCatching {
+                locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                    locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            }.getOrDefault(true)
+        if (!providerEnabled) {
+            mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
+            return
+        }
+        fusedLocationClient.lastLocation
+            .addOnSuccessListener { location ->
+                if (location != null && ViaKaabValidation.isValidCoordinate(location.latitude, location.longitude)) {
+                    applyDriverLocation(
+                        lat = location.latitude,
+                        lng = location.longitude,
+                        bearing = if (location.hasBearing()) location.bearing else null,
+                        accuracy = if (location.hasAccuracy()) location.accuracy else null
+                    )
+                } else {
+                    requestFreshDriverLocation()
+                }
+            }
+            .addOnFailureListener {
+                requestFreshDriverLocation()
             }
     }
 
@@ -258,8 +312,11 @@ fun DriverMapScreen(
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = (results[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
+            (results[Manifest.permission.ACCESS_COARSE_LOCATION] == true) ||
+            checkDriverLocationPermission()
         hasLocationPermission = granted
         if (granted) {
             runCatching { googleMapRef?.isMyLocationEnabled = true }
@@ -267,6 +324,21 @@ fun DriverMapScreen(
         } else {
             mapViewModel.onDriverLocationUnavailable(permissionDenied = true)
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = checkDriverLocationPermission()
+                hasLocationPermission = nowGranted
+                if (nowGranted) {
+                    runCatching { googleMapRef?.isMyLocationEnabled = true }
+                    fetchDriverLocation()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var verificationCodeInput by rememberSaveable { mutableStateOf("") }
@@ -309,7 +381,12 @@ fun DriverMapScreen(
     LaunchedEffect(Unit) {
         if (!hasLocationPermission) {
             mapViewModel.onDriverLocationUnavailable(permissionDenied = false)
-            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
         } else {
             fetchDriverLocation()
         }
@@ -323,7 +400,7 @@ fun DriverMapScreen(
     }
 
     val visibleRequests = driverState.visibleRequestsFor(session.role)
-    val req = driverState.activeRequestFor(session.role)
+    val req: DriverRideRequest? = driverState.activeRequestFor(session.role)
 
     if (isInPipMode) {
         DriverPipFloatingView(
@@ -353,7 +430,7 @@ fun DriverMapScreen(
         )
     }
 
-    if (activeModal is ViaKaabModal.AcceptRequest) {
+    if (activeModal is ViaKaabModal.AcceptRequest && req != null) {
         AlertDialog(
             onDismissRequest = mapViewModel.appStore::dismissModal,
             containerColor = Slate900,
@@ -476,11 +553,17 @@ fun DriverMapScreen(
     }
 
     if (activeModal is ViaKaabModal.Sos) {
-        val currentPoint = driverState.driverLatLng ?: LatLng(req.startLat, req.startLng)
-        val reqSummary = "🛡️ *ViaKaab ${session.role.displayName} · Recorrido activo*\n" +
+        val currentPoint = driverState.driverLatLng
+            ?: req?.let { LatLng(it.startLat, it.startLng) }
+            ?: VerifiedLocationCatalog.mapCenterFcp.latLng
+        val routeDetails = if (req != null) {
+            "Ruta: ${req.origin} ➔ ${req.destination}\nTarifa: $${req.fareMxn} MXN\n"
+        } else {
+            "Estado: En servicio · Sin viaje asignado\n"
+        }
+        val reqSummary = "🛡️ *ViaKaab ${session.role.displayName} · Seguridad en vivo*\n" +
             "Operador: ${session.effectiveDisplayName}\n" +
-            "Ruta: ${req.origin} ➔ ${req.destination}\n" +
-            "Tarifa: $${req.fareMxn} MXN\n" +
+            routeDetails +
             "📍 Punto actual: https://maps.google.com/?q=${"%.6f".format(currentPoint.latitude)},${"%.6f".format(currentPoint.longitude)}"
         SafetyAndSosDialog(
             supportPhone = supportPhone,
@@ -566,7 +649,7 @@ fun DriverMapScreen(
         )
     }
 
-    if (activeModal is ViaKaabModal.PickupCode) {
+    if (activeModal is ViaKaabModal.PickupCode && req != null) {
         AlertDialog(
             onDismissRequest = mapViewModel.appStore::dismissModal,
             containerColor = Slate900,
@@ -663,7 +746,7 @@ fun DriverMapScreen(
         )
     }
 
-    if (activeModal is ViaKaabModal.DeliveryCode) {
+    if (activeModal is ViaKaabModal.DeliveryCode && req != null) {
         AlertDialog(
             onDismissRequest = mapViewModel.appStore::dismissModal,
             containerColor = Slate900,
@@ -770,11 +853,15 @@ fun DriverMapScreen(
         )
     }
 
-    val activeRoutePolyline = when (driverState.tripStage) {
-        DriverTripStage.OFFER_AVAILABLE -> driverState.previewRoutePoints
-        DriverTripStage.HEADING_TO_PICKUP,
-        DriverTripStage.TRIP_IN_PROGRESS ->
-            driverState.displayedRoutePoints.ifEmpty { driverState.previewRoutePoints }
+    val activeRoutePolyline = if (req == null) {
+        emptyList()
+    } else {
+        when (driverState.tripStage) {
+            DriverTripStage.OFFER_AVAILABLE -> driverState.previewRoutePoints
+            DriverTripStage.HEADING_TO_PICKUP,
+            DriverTripStage.TRIP_IN_PROGRESS ->
+                driverState.displayedRoutePoints.ifEmpty { driverState.previewRoutePoints }
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -786,43 +873,39 @@ fun DriverMapScreen(
         }
 
         ViaKaabInteractiveMap(
-            pickupLatLng = LatLng(req.startLat, req.startLng),
-            pickupTitle = if (req.isDeliveryOrCommerce) {
-                "Recoger: ${req.origin.take(18)}"
+            pickupLatLng = req?.let { LatLng(it.startLat, it.startLng) },
+            pickupTitle = if (req != null) {
+                if (req.isDeliveryOrCommerce) "Recoger: ${req.origin.take(18)}" else req.origin.take(22)
             } else {
-                req.origin.take(22)
+                ""
             },
-            pickupSnippet = "${req.passengerName} ($${req.fareMxn} MXN)",
-            destinationLatLng = LatLng(req.endLat, req.endLng),
-            destinationTitle = if (req.isDeliveryOrCommerce) {
-                "Entregar: ${req.destination.take(18)}"
+            pickupSnippet = req?.let { "${it.passengerName} ($${it.fareMxn} MXN)" } ?: "",
+            destinationLatLng = req?.let { LatLng(it.endLat, it.endLng) },
+            destinationTitle = if (req != null) {
+                if (req.isDeliveryOrCommerce) "Entregar: ${req.destination.take(18)}" else req.destination.take(22)
             } else {
-                req.destination.take(22)
+                ""
             },
-            destinationSnippet = req.serviceTypeLabel,
-            routeColor = if (req.isDeliveryOrCommerce) BrandBlue else BrandEmerald,
+            destinationSnippet = req?.serviceTypeLabel.orEmpty(),
+            routeColor = if (req?.isDeliveryOrCommerce == true) BrandBlue else BrandEmerald,
             routePolylinePoints = activeRoutePolyline,
             hasLocationPermission = hasLocationPermission,
             landmarks = mapViewModel.quickLandmarks,
             onlineUnits = onlineUnits,
-            driverLatLng = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) {
-                driverState.driverLatLng
-            } else {
-                null
-            },
+            driverLatLng = driverState.driverLatLng,
             driverLabel = session.effectiveDisplayName,
             isSearchingDrivers = false,
             isRouteCalculating = driverState.isRecalculatingRoute,
             routeErrorMessage = driverState.driverRouteErrorMessage,
             onRetryRoute = mapViewModel::forceRecalculateDriverRoute,
-            etaMinutes = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) {
+            etaMinutes = if (req != null && driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) {
                 driverState.remainingRouteEtaMinutes.takeIf { it > 0 } ?: 4
             } else {
                 null
             },
-            topOverlayReserveDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 232.dp else 156.dp,
+            topOverlayReserveDp = if (req != null && driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 232.dp else 156.dp,
             bottomOverlayReserveDp = if (isFloatingMinimized) 156.dp else 356.dp,
-            badgeTopPaddingDp = if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 208.dp else 138.dp,
+            badgeTopPaddingDp = if (req != null && driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) 208.dp else 138.dp,
             showTopStatusPill = false,
             mapLayerMode = mapLayerMode,
             isTrafficEnabled = isTrafficEnabled,
@@ -996,7 +1079,7 @@ fun DriverMapScreen(
                 }
             }
 
-            if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE) {
+            if (driverState.tripStage != DriverTripStage.OFFER_AVAILABLE && req != null) {
                 val stageTargetLatLng = if (driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS) {
                     LatLng(req.endLat, req.endLng)
                 } else {
@@ -1031,7 +1114,7 @@ fun DriverMapScreen(
         }
 
         // Floating Window / Draggable Bubble + SOS & MyLocation FAB
-        val activeAccent = categoryAccent(req.requestCategory)
+        val activeAccent = req?.let { categoryAccent(it.requestCategory) } ?: BrandEmerald
         val livePulseTransition = rememberInfiniteTransition(label = "driver_live_pulse")
         val liveDotAlpha by livePulseTransition.animateFloat(
             initialValue = 0.35f,
@@ -1060,19 +1143,34 @@ fun DriverMapScreen(
                     ).show()
                 }
             } else {
-                permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
             }
         }
 
-        val streetViewTargetLatLng = if (driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS) {
-            LatLng(req.endLat, req.endLng)
-        } else {
-            LatLng(req.startLat, req.startLng)
+        val streetViewTargetLatLng = when {
+            req != null && driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS ->
+                LatLng(req.endLat, req.endLng)
+            req != null ->
+                LatLng(req.startLat, req.startLng)
+            driverState.driverLatLng != null ->
+                driverState.driverLatLng!!
+            else ->
+                VerifiedLocationCatalog.mapCenterFcp.latLng
         }
-        val streetViewTargetLabel = if (driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS) {
-            req.destination
-        } else {
-            req.origin
+        val streetViewTargetLabel = when {
+            req != null && driverState.tripStage == DriverTripStage.TRIP_IN_PROGRESS ->
+                req.destination
+            req != null ->
+                req.origin
+            driverState.driverLatLng != null ->
+                "Tu ubicación actual"
+            else ->
+                VerifiedLocationCatalog.mapCenterFcp.name
         }
 
         AnimatedContent(
@@ -1187,7 +1285,7 @@ fun DriverMapScreen(
                                 )
                                 Spacer(modifier = Modifier.width(7.dp))
                                 Icon(
-                                    imageVector = categoryIcon(req.requestCategory),
+                                    imageVector = req?.let { categoryIcon(it.requestCategory) } ?: Icons.Default.DirectionsCar,
                                     contentDescription = null,
                                     tint = activeAccent,
                                     modifier = Modifier.size(17.dp)
@@ -1195,10 +1293,10 @@ fun DriverMapScreen(
                                 Spacer(modifier = Modifier.width(7.dp))
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
-                                        text = if (driverState.isOnline) {
-                                            "$${req.fareMxn} · ${req.origin}"
-                                        } else {
-                                            "Fuera de servicio"
+                                        text = when {
+                                            !driverState.isOnline -> "Fuera de servicio"
+                                            req != null -> "$${req.fareMxn} · ${req.origin}"
+                                            else -> "Sin solicitudes por ahora"
                                         },
                                         color = PureWhite,
                                         fontSize = 12.sp,
@@ -1207,10 +1305,10 @@ fun DriverMapScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (driverState.isOnline) {
-                                            "${visibleRequests.size} activas · ${driverState.autoCycleSecondsLeft}s"
-                                        } else {
-                                            "Toca para abrir"
+                                        text = when {
+                                            !driverState.isOnline -> "Toca para abrir"
+                                            req != null -> "${visibleRequests.size} activas · ${driverState.autoCycleSecondsLeft}s"
+                                            else -> "En línea · Esperando solicitudes"
                                         },
                                         color = BrandSkyTint,
                                         fontSize = 10.sp,
@@ -1347,19 +1445,21 @@ fun DriverMapScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (driverState.isOnline && driverState.tripStage == DriverTripStage.OFFER_AVAILABLE) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Slate800
-                                    ) {
-                                        Text(
-                                            text = "Auto ${driverState.autoCycleSecondsLeft}s",
-                                            color = BrandSkyTint,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                        )
+                                    if (visibleRequests.size > 1) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = Slate800
+                                        ) {
+                                            Text(
+                                                text = "Auto ${driverState.autoCycleSecondsLeft}s",
+                                                color = BrandSkyTint,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                            )
+                                        }
                                     }
                                     IconButton(
                                         onClick = mapViewModel::refreshDriverFeedNow,
@@ -1411,7 +1511,7 @@ fun DriverMapScreen(
                                 }
                             }
 
-                            if (driverState.isOnline && driverState.tripStage == DriverTripStage.OFFER_AVAILABLE) {
+                            if (driverState.isOnline && driverState.tripStage == DriverTripStage.OFFER_AVAILABLE && visibleRequests.size > 1) {
                                 val cycleRatio = (driverState.autoCycleSecondsLeft.toFloat() /
                                     driverState.autoCycleTotalSeconds.coerceAtLeast(1).toFloat())
                                     .coerceIn(0f, 1f)
@@ -1475,382 +1575,453 @@ fun DriverMapScreen(
                                     }
                                 }
 
-                                if (driverState.tripStage == DriverTripStage.OFFER_AVAILABLE && visibleRequests.size > 1) {
-                                    Row(
+                                if (req == null) {
+                                    Card(
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(containerColor = Slate800),
+                                        border = BorderStroke(1.dp, Slate700),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState())
-                                            .padding(bottom = 10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            .testTag("driver_empty_requests_card")
                                     ) {
-                                        visibleRequests.forEach { candidate ->
-                                            val isCurrent = candidate.id == req.id
-                                            val accent = categoryAccent(candidate.requestCategory)
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = if (isCurrent) accent.copy(alpha = 0.22f) else Slate800,
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isCurrent) accent else Slate700
-                                                ),
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(18.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .clickable { mapViewModel.selectDriverRequest(candidate.id) }
-                                                    .testTag("driver_queue_item_${candidate.id}")
+                                                    .size(44.dp)
+                                                    .clip(CircleShape)
+                                                    .background(BrandEmerald.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                Icon(
+                                                    imageVector = Icons.Default.NotificationsNone,
+                                                    contentDescription = null,
+                                                    tint = BrandEmerald,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                            Text(
+                                                text = "Sin solicitudes por ahora",
+                                                color = PureWhite,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "Mantente en línea. En cuanto un pasajero o comercio de Felipe Carrillo Puerto publique un viaje o pedido, aparecerá aquí.",
+                                                color = Slate400,
+                                                fontSize = 12.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Spacer(modifier = Modifier.height(12.dp))
+                                            OutlinedButton(
+                                                onClick = mapViewModel::refreshDriverFeedNow,
+                                                border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.55f)),
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .height(48.dp)
+                                                    .testTag("driver_empty_refresh_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Refresh,
+                                                    contentDescription = null,
+                                                    tint = BrandEmerald,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Actualizar cola",
+                                                    color = BrandEmerald,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    if (driverState.tripStage == DriverTripStage.OFFER_AVAILABLE && visibleRequests.size > 1) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(bottom = 10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            visibleRequests.forEach { candidate ->
+                                                val isCurrent = candidate.id == req.id
+                                                val accent = categoryAccent(candidate.requestCategory)
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = if (isCurrent) accent.copy(alpha = 0.22f) else Slate800,
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (isCurrent) accent else Slate700
+                                                    ),
+                                                    modifier = Modifier
+                                                        .clickable { mapViewModel.selectDriverRequest(candidate.id) }
+                                                        .testTag("driver_queue_item_${candidate.id}")
                                                 ) {
-                                                    Icon(
-                                                        imageVector = categoryIcon(candidate.requestCategory),
-                                                        contentDescription = null,
-                                                        tint = accent,
-                                                        modifier = Modifier.size(15.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Column {
-                                                        Text(
-                                                            text = candidate.origin.take(18),
-                                                            color = PureWhite,
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = categoryIcon(candidate.requestCategory),
+                                                            contentDescription = null,
+                                                            tint = accent,
+                                                            modifier = Modifier.size(15.dp)
                                                         )
-                                                        Text(
-                                                            text = "$${candidate.fareMxn} MXN · ${candidate.distanceKm}",
-                                                            color = accent,
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            maxLines = 1
-                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                        Column {
+                                                            Text(
+                                                                text = candidate.origin.take(18),
+                                                                color = PureWhite,
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            Text(
+                                                                text = "$${candidate.fareMxn} MXN · ${candidate.distanceKm}",
+                                                                color = accent,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                maxLines = 1
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                Card(
-                                    shape = RoundedCornerShape(18.dp),
-                                    colors = CardDefaults.cardColors(containerColor = Slate800),
-                                    border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.5f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(bottom = 10.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = activeAccent.copy(alpha = 0.18f),
-                                                modifier = Modifier.weight(1f, fill = false)
+                                    Card(
+                                        shape = RoundedCornerShape(18.dp),
+                                        colors = CardDefaults.cardColors(containerColor = Slate800),
+                                        border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.5f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(14.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(bottom = 10.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = activeAccent.copy(alpha = 0.18f),
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = categoryIcon(req.requestCategory),
-                                                        contentDescription = null,
-                                                        tint = activeAccent,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = categoryIcon(req.requestCategory),
+                                                            contentDescription = null,
+                                                            tint = activeAccent,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(5.dp))
+                                                        Text(
+                                                            text = req.requestCategory.label,
+                                                            color = activeAccent,
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.weight(1f))
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = BrandEmerald.copy(alpha = 0.16f),
+                                                    border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.45f))
+                                                ) {
                                                     Text(
-                                                        text = req.requestCategory.label,
-                                                        color = activeAccent,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold,
+                                                        text = "$${req.fareMxn} MXN",
+                                                        color = BrandEmerald,
+                                                        fontSize = 17.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
                                                         maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                     )
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.weight(1f))
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = BrandEmerald.copy(alpha = 0.16f),
-                                                border = BorderStroke(1.dp, BrandEmerald.copy(alpha = 0.45f))
-                                            ) {
-                                                Text(
-                                                    text = "$${req.fareMxn} MXN",
-                                                    color = BrandEmerald,
-                                                    fontSize = 17.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                                )
+
+                                            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .padding(top = 6.dp)
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(BrandEmerald)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Text(
+                                                        text = req.origin,
+                                                        color = PureWhite,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.Top
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Flag,
+                                                        contentDescription = null,
+                                                        tint = BrandRed,
+                                                        modifier = Modifier
+                                                            .padding(top = 2.dp)
+                                                            .size(14.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = req.destination,
+                                                        color = BrandSkyTint,
+                                                        fontSize = 13.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
                                             }
-                                        }
 
-                                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.Top
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .padding(top = 6.dp)
-                                                        .size(8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(BrandEmerald)
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = req.origin,
-                                                    color = PureWhite,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "${req.passengerName} (${req.passengerRatingLabel}) · ${req.distanceKm} · ${req.serviceTypeLabel}",
+                                                color = Slate300,
+                                                fontSize = 12.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+
+                                            if (req.orderDetails.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = Slate900.copy(alpha = 0.85f),
+                                                    border = BorderStroke(1.dp, Slate700.copy(alpha = 0.7f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = "Pedido: ${req.orderDetails}",
+                                                        color = PureWhite.copy(alpha = 0.9f),
+                                                        fontSize = 12.sp,
+                                                        maxLines = 3,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                                    )
+                                                }
                                             }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.Top
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Flag,
-                                                    contentDescription = null,
-                                                    tint = BrandRed,
-                                                    modifier = Modifier
-                                                        .padding(top = 2.dp)
-                                                        .size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = req.destination,
-                                                    color = BrandSkyTint,
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                        }
 
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = "${req.passengerName} (${req.passengerRatingLabel}) · ${req.distanceKm} · ${req.serviceTypeLabel}",
-                                            color = Slate300,
-                                            fontSize = 12.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                            Spacer(modifier = Modifier.height(12.dp))
 
-                                        if (req.orderDetails.isNotBlank()) {
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(10.dp),
-                                                color = Slate900.copy(alpha = 0.85f),
-                                                border = BorderStroke(1.dp, Slate700.copy(alpha = 0.7f)),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Text(
-                                                    text = "Pedido: ${req.orderDetails}",
-                                                    color = PureWhite.copy(alpha = 0.9f),
-                                                    fontSize = 12.sp,
-                                                    maxLines = 3,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                                )
-                                            }
-                                        }
+                                            when (driverState.tripStage) {
+                                                DriverTripStage.OFFER_AVAILABLE -> {
+                                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        Button(
+                                                            onClick = {
+                                                                mapViewModel.appStore.openModal(
+                                                                    ViaKaabModal.AcceptRequest(req.id)
+                                                                )
+                                                            },
+                                                            colors = ButtonDefaults.buttonColors(
+                                                                containerColor = BrandEmerald,
+                                                                contentColor = PureWhite
+                                                            ),
+                                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(48.dp)
+                                                                .testTag("driver_accept_trip_button")
+                                                        ) {
+                                                            Text(
+                                                                text = if (req.isDeliveryOrCommerce) {
+                                                                    "Aceptar pedido · $${req.fareMxn} MXN"
+                                                                } else {
+                                                                    "Aceptar viaje · $${req.fareMxn} MXN"
+                                                                },
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 14.sp,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
 
-                                        Spacer(modifier = Modifier.height(12.dp))
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    counterOfferError = null
+                                                                    mapViewModel.appStore.openModal(
+                                                                        ViaKaabModal.CounterOffer(req.id)
+                                                                    )
+                                                                },
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                shape = RoundedCornerShape(12.dp),
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(48.dp)
+                                                                    .testTag("driver_counter_offer_button")
+                                                            ) {
+                                                                Text(
+                                                                    text = "Ofertar",
+                                                                    color = PureWhite,
+                                                                    fontSize = 13.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
 
-                                        when (driverState.tripStage) {
-                                            DriverTripStage.OFFER_AVAILABLE -> {
-                                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                            OutlinedButton(
+                                                                onClick = mapViewModel::skipDriverRequest,
+                                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                                shape = RoundedCornerShape(12.dp),
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .height(48.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "Omitir",
+                                                                    color = Slate300,
+                                                                    fontSize = 13.sp,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    maxLines = 1,
+                                                                    softWrap = false,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                DriverTripStage.HEADING_TO_PICKUP -> {
                                                     Button(
                                                         onClick = {
-                                                            mapViewModel.appStore.openModal(
-                                                                ViaKaabModal.AcceptRequest(req.id)
+                                                            if (req.isDeliveryOrCommerce) {
+                                                                verificationCodeInput = ""
+                                                                verificationCodeError = null
+                                                                revealTestCodeHint = false
+                                                                mapViewModel.appStore.openModal(
+                                                                    ViaKaabModal.PickupCode(req.id)
+                                                                )
+                                                            } else {
+                                                                mapViewModel.advanceDriverTripStage()
+                                                            }
+                                                        },
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = BrandBlue,
+                                                            contentColor = PureWhite
+                                                        ),
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(48.dp)
+                                                            .testTag(
+                                                                if (req.isDeliveryOrCommerce) {
+                                                                    "driver_open_pickup_code_button"
+                                                                } else {
+                                                                    "driver_start_trip_button"
+                                                                }
                                                             )
+                                                    ) {
+                                                        if (req.isDeliveryOrCommerce) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Lock,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(17.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(6.dp))
+                                                        }
+                                                        Text(
+                                                            text = if (req.isDeliveryOrCommerce) {
+                                                                "Recoger Pedido · Ingresar Código"
+                                                            } else {
+                                                                "Pasajero a Bordo · Iniciar Viaje"
+                                                            },
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+
+                                                DriverTripStage.TRIP_IN_PROGRESS -> {
+                                                    Button(
+                                                        onClick = {
+                                                            if (req.isDeliveryOrCommerce) {
+                                                                verificationCodeInput = ""
+                                                                verificationCodeError = null
+                                                                revealTestCodeHint = false
+                                                                mapViewModel.appStore.openModal(
+                                                                    ViaKaabModal.DeliveryCode(req.id)
+                                                                )
+                                                            } else {
+                                                                mapViewModel.advanceDriverTripStage()
+                                                            }
                                                         },
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = BrandEmerald,
                                                             contentColor = PureWhite
                                                         ),
-                                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                                         shape = RoundedCornerShape(12.dp),
                                                         modifier = Modifier
                                                             .fillMaxWidth()
                                                             .height(48.dp)
-                                                            .testTag("driver_accept_trip_button")
+                                                            .testTag(
+                                                                if (req.isDeliveryOrCommerce) {
+                                                                    "driver_open_delivery_code_button"
+                                                                } else {
+                                                                    "driver_finish_trip_button"
+                                                                }
+                                                            )
                                                     ) {
+                                                        if (req.isDeliveryOrCommerce) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.VerifiedUser,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(17.dp)
+                                                            )
+                                                            Spacer(modifier = Modifier.width(6.dp))
+                                                        }
                                                         Text(
                                                             text = if (req.isDeliveryOrCommerce) {
-                                                                "Aceptar pedido · $${req.fareMxn} MXN"
+                                                                "Entregar Pedido · Pedir Código ($${req.fareMxn} MXN)"
                                                             } else {
-                                                                "Aceptar viaje · $${req.fareMxn} MXN"
+                                                                "Finalizar Viaje y Cobrar $${req.fareMxn} MXN"
                                                             },
                                                             fontWeight = FontWeight.Bold,
-                                                            fontSize = 14.sp,
                                                             maxLines = 1,
-                                                            softWrap = false,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                     }
-
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        OutlinedButton(
-                                                            onClick = {
-                                                                counterOfferError = null
-                                                                mapViewModel.appStore.openModal(
-                                                                    ViaKaabModal.CounterOffer(req.id)
-                                                                )
-                                                            },
-                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(48.dp)
-                                                                .testTag("driver_counter_offer_button")
-                                                        ) {
-                                                            Text(
-                                                                text = "Ofertar",
-                                                                color = PureWhite,
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.SemiBold,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-
-                                                        OutlinedButton(
-                                                            onClick = mapViewModel::skipDriverRequest,
-                                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                            shape = RoundedCornerShape(12.dp),
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .height(48.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = "Omitir",
-                                                                color = Slate300,
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                                maxLines = 1,
-                                                                softWrap = false,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            DriverTripStage.HEADING_TO_PICKUP -> {
-                                                Button(
-                                                    onClick = {
-                                                        if (req.isDeliveryOrCommerce) {
-                                                            verificationCodeInput = ""
-                                                            verificationCodeError = null
-                                                            revealTestCodeHint = false
-                                                            mapViewModel.appStore.openModal(
-                                                                ViaKaabModal.PickupCode(req.id)
-                                                            )
-                                                        } else {
-                                                            mapViewModel.advanceDriverTripStage()
-                                                        }
-                                                    },
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = BrandBlue,
-                                                        contentColor = PureWhite
-                                                    ),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag(
-                                                            if (req.isDeliveryOrCommerce) {
-                                                                "driver_open_pickup_code_button"
-                                                            } else {
-                                                                "driver_start_trip_button"
-                                                            }
-                                                        )
-                                                ) {
-                                                    if (req.isDeliveryOrCommerce) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Lock,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(17.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                    }
-                                                    Text(
-                                                        text = if (req.isDeliveryOrCommerce) {
-                                                            "Recoger Pedido · Ingresar Código"
-                                                        } else {
-                                                            "Pasajero a Bordo · Iniciar Viaje"
-                                                        },
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-
-                                            DriverTripStage.TRIP_IN_PROGRESS -> {
-                                                Button(
-                                                    onClick = {
-                                                        if (req.isDeliveryOrCommerce) {
-                                                            verificationCodeInput = ""
-                                                            verificationCodeError = null
-                                                            revealTestCodeHint = false
-                                                            mapViewModel.appStore.openModal(
-                                                                ViaKaabModal.DeliveryCode(req.id)
-                                                            )
-                                                        } else {
-                                                            mapViewModel.advanceDriverTripStage()
-                                                        }
-                                                    },
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = BrandEmerald,
-                                                        contentColor = PureWhite
-                                                    ),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(48.dp)
-                                                        .testTag(
-                                                            if (req.isDeliveryOrCommerce) {
-                                                                "driver_open_delivery_code_button"
-                                                            } else {
-                                                                "driver_finish_trip_button"
-                                                            }
-                                                        )
-                                                ) {
-                                                    if (req.isDeliveryOrCommerce) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.VerifiedUser,
-                                                            contentDescription = null,
-                                                            modifier = Modifier.size(17.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                    }
-                                                    Text(
-                                                        text = if (req.isDeliveryOrCommerce) {
-                                                            "Entregar Pedido · Pedir Código ($${req.fareMxn} MXN)"
-                                                        } else {
-                                                            "Finalizar Viaje y Cobrar $${req.fareMxn} MXN"
-                                                        },
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
                                                 }
                                             }
                                         }
@@ -1869,11 +2040,11 @@ fun DriverMapScreen(
 private fun DriverPipFloatingView(
     isOnline: Boolean,
     role: UserRole,
-    request: DriverRideRequest,
+    request: DriverRideRequest?,
     tripStage: DriverTripStage,
     secondsLeft: Int
 ) {
-    val accent = categoryAccent(request.requestCategory)
+    val accent = request?.let { categoryAccent(it.requestCategory) } ?: BrandEmerald
     Surface(
         color = Slate900,
         modifier = Modifier.fillMaxSize()
@@ -1902,7 +2073,7 @@ private fun DriverPipFloatingView(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                if (isOnline && tripStage == DriverTripStage.OFFER_AVAILABLE) {
+                if (isOnline && request != null && tripStage == DriverTripStage.OFFER_AVAILABLE) {
                     Text(
                         text = "${secondsLeft}s",
                         color = BrandSkyTint,
@@ -1912,36 +2083,68 @@ private fun DriverPipFloatingView(
                 }
             }
 
-            Column {
+            if (request == null) {
+                Column {
+                    Text(
+                        text = "Sin solicitudes por ahora",
+                        color = PureWhite,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (isOnline) {
+                            "En línea · Esperando viajes o pedidos"
+                        } else {
+                            "Activa 'En línea' para recibir solicitudes"
+                        },
+                        color = Slate300,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
-                    text = "$${request.fareMxn} MXN · ${request.requestCategory.label}",
-                    color = accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1
+                    text = "Felipe Carrillo Puerto",
+                    color = BrandEmerald,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+            } else {
+                Column {
+                    Text(
+                        text = "$${request.fareMxn} MXN · ${request.requestCategory.label}",
+                        color = accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "${request.origin} ➔ ${request.destination}",
+                        color = PureWhite,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
                 Text(
-                    text = "${request.origin} ➔ ${request.destination}",
-                    color = PureWhite,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
+                    text = when (tripStage) {
+                        DriverTripStage.OFFER_AVAILABLE -> "${request.passengerName} · ${request.distanceKm}"
+                        DriverTripStage.HEADING_TO_PICKUP -> "En camino al punto de recogida"
+                        DriverTripStage.TRIP_IN_PROGRESS -> "Servicio en curso"
+                    },
+                    color = Slate300,
+                    fontSize = 11.sp,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            Text(
-                text = when (tripStage) {
-                    DriverTripStage.OFFER_AVAILABLE -> "${request.passengerName} · ${request.distanceKm}"
-                    DriverTripStage.HEADING_TO_PICKUP -> "En camino al punto de recogida"
-                    DriverTripStage.TRIP_IN_PROGRESS -> "Servicio en curso"
-                },
-                color = Slate300,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

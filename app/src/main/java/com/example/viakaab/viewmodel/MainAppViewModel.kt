@@ -2,8 +2,10 @@ package com.example.viakaab.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.viakaab.data.CarrilloCommerceCatalog
 import com.example.viakaab.data.SessionRepository
 import com.example.viakaab.data.SupabaseRepository
+import com.example.viakaab.model.LocalCommerce
 import com.example.viakaab.model.PaymentMethodType
 import com.example.viakaab.model.ServiceMode
 import com.example.viakaab.model.UserRole
@@ -41,8 +43,33 @@ class MainAppViewModel(
     val studentProfile = sessionRepository.studentProfile
     val codiProfile = sessionRepository.codiProfile
 
+    val commerces: StateFlow<List<LocalCommerce>> = CarrilloCommerceCatalog.commercesFlow
+    val commercesError: StateFlow<String?> = CarrilloCommerceCatalog.errorFlow
+    private val _isLoadingCommerces = MutableStateFlow(false)
+    val isLoadingCommerces: StateFlow<Boolean> = _isLoadingCommerces.asStateFlow()
+
     private val _actionState = MutableStateFlow(ProfileActionState())
     val actionState: StateFlow<ProfileActionState> = _actionState.asStateFlow()
+
+    init {
+        refreshCommerces()
+    }
+
+    fun refreshCommerces() {
+        viewModelScope.launch {
+            _isLoadingCommerces.value = true
+            supabaseRepository.fetchCommerces()
+                .onSuccess { items ->
+                    CarrilloCommerceCatalog.updateCommerces(items)
+                }
+                .onFailure { err ->
+                    CarrilloCommerceCatalog.setError(
+                        err.localizedMessage ?: "No se pudieron cargar los comercios de Supabase."
+                    )
+                }
+            _isLoadingCommerces.value = false
+        }
+    }
 
     fun updateProfile(name: String, phone: String, imageUri: String, onSuccess: () -> Unit) {
         viewModelScope.launch {

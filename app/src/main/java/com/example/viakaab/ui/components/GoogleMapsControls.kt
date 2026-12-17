@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -31,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,16 +48,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.viakaab.model.GoogleMapLayerMode
 import com.example.viakaab.model.StreetViewPreviewData
-import com.example.viakaab.ui.theme.BrandBlue
 import com.example.viakaab.ui.theme.BrandEmerald
-import com.example.viakaab.ui.theme.BrandRed
-import com.example.viakaab.ui.theme.BrandSkyTint
 import com.example.viakaab.ui.theme.PureWhite
-import com.example.viakaab.ui.theme.Slate300
-import com.example.viakaab.ui.theme.Slate400
-import com.example.viakaab.ui.theme.Slate700
-import com.example.viakaab.ui.theme.Slate800
-import com.example.viakaab.ui.theme.Slate900
 
 fun openGoogleMapsNavigation(
     context: Context,
@@ -128,96 +121,98 @@ fun GoogleMapControlsStrip(
     onCenterLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val subtleStroke = MaterialTheme.colorScheme.outlineVariant
+
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Slate900.copy(alpha = 0.92f),
-            border = BorderStroke(1.dp, Slate700),
+            onClick = onCycleMapLayer,
+            shape = CircleShape,
+            color = surfaceColor,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, subtleStroke),
             modifier = Modifier
-                .height(48.dp)
-                .clickable { onCycleMapLayer() }
+                .size(48.dp)
                 .testTag("map_layer_toggle_button")
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.Layers,
-                    contentDescription = "Cambiar tipo de mapa",
-                    tint = BrandSkyTint,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text(
-                    text = mapLayerMode.label,
-                    color = PureWhite,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
+                    contentDescription = "Tipo de mapa: ${mapLayerMode.label}",
+                    tint = onSurfaceColor,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        IconButton(
+        Surface(
             onClick = onToggleTraffic,
+            shape = CircleShape,
+            color = if (isTrafficEnabled) BrandEmerald else surfaceColor,
+            shadowElevation = 4.dp,
+            border = BorderStroke(
+                1.dp,
+                if (isTrafficEnabled) BrandEmerald else subtleStroke
+            ),
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    if (isTrafficEnabled) BrandEmerald.copy(alpha = 0.22f) else Slate900.copy(alpha = 0.92f)
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (isTrafficEnabled) BrandEmerald else Slate700,
-                    shape = RoundedCornerShape(14.dp)
-                )
                 .testTag("map_traffic_toggle_button")
         ) {
-            Icon(
-                imageVector = Icons.Default.Traffic,
-                contentDescription = if (isTrafficEnabled) "Ocultar tráfico en vivo" else "Mostrar tráfico en vivo",
-                tint = if (isTrafficEnabled) BrandEmerald else Slate400
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Traffic,
+                    contentDescription = if (isTrafficEnabled) "Ocultar tráfico en vivo" else "Mostrar tráfico en vivo",
+                    tint = if (isTrafficEnabled) PureWhite else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
         if (onOpenStreetView != null) {
-            IconButton(
+            Surface(
                 onClick = onOpenStreetView,
+                shape = CircleShape,
+                color = surfaceColor,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, subtleStroke),
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Slate900.copy(alpha = 0.92f))
-                    .border(1.dp, BrandBlue.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                     .testTag("map_street_view_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.Streetview,
-                    contentDescription = "Ver Google Street View",
-                    tint = BrandSkyTint
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Streetview,
+                        contentDescription = "Ver Google Street View",
+                        tint = onSurfaceColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
 
-        IconButton(
+        Surface(
             onClick = onCenterLocation,
+            shape = CircleShape,
+            color = surfaceColor,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, subtleStroke),
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Slate900.copy(alpha = 0.92f))
-                .border(1.dp, Slate700, RoundedCornerShape(14.dp))
                 .testTag("map_my_location_button")
         ) {
-            Icon(
-                imageVector = Icons.Default.MyLocation,
-                contentDescription = "Centrar en mi ubicación",
-                tint = BrandEmerald
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.MyLocation,
+                    contentDescription = "Centrar en mi ubicación",
+                    tint = BrandEmerald,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
     }
 }
@@ -230,11 +225,12 @@ fun GoogleStreetViewPreviewDialog(
     onOpenFullStreetView: (Double, Double) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Slate900,
-        titleContentColor = PureWhite,
-        textContentColor = Slate300,
+        containerColor = colorScheme.surface,
+        titleContentColor = colorScheme.onSurface,
+        textContentColor = colorScheme.onSurfaceVariant,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -248,7 +244,7 @@ fun GoogleStreetViewPreviewDialog(
                     Icon(
                         imageVector = Icons.Default.Streetview,
                         contentDescription = null,
-                        tint = BrandSkyTint,
+                        tint = BrandEmerald,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -262,12 +258,12 @@ fun GoogleStreetViewPreviewDialog(
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Cerrar Street View",
-                        tint = Slate400
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -284,7 +280,7 @@ fun GoogleStreetViewPreviewDialog(
                                 .fillMaxWidth()
                                 .height(180.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(Slate800),
+                                .background(colorScheme.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -292,7 +288,7 @@ fun GoogleStreetViewPreviewDialog(
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = "Consultando cobertura de Street View...",
-                                    color = Slate300,
+                                    color = colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp
                                 )
                             }
@@ -301,7 +297,7 @@ fun GoogleStreetViewPreviewDialog(
                     previewData != null && previewData.isAvailable -> {
                         Text(
                             text = previewData.locationLabel,
-                            color = PureWhite,
+                            color = colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
                             maxLines = 2,
@@ -315,13 +311,13 @@ fun GoogleStreetViewPreviewDialog(
                                 .fillMaxWidth()
                                 .height(190.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(Slate800)
-                                .border(1.dp, Slate700, RoundedCornerShape(16.dp))
+                                .background(colorScheme.surfaceContainerHigh)
+                                .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                         )
                         previewData.copyright?.let { copy ->
                             Text(
                                 text = copy,
-                                color = Slate400,
+                                color = colorScheme.onSurfaceVariant,
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -331,13 +327,13 @@ fun GoogleStreetViewPreviewDialog(
                     else -> {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Slate800,
-                            border = BorderStroke(1.dp, BrandRed.copy(alpha = 0.45f)),
+                            color = colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, colorScheme.error.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = errorMessage ?: "No hay vista panorámica disponible para este punto exacto.",
-                                color = Slate300,
+                                color = colorScheme.onSurfaceVariant,
                                 fontSize = 13.sp,
                                 modifier = Modifier.padding(14.dp)
                             )
@@ -376,7 +372,7 @@ fun GoogleStreetViewPreviewDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cerrar", color = Slate400)
+                Text("Cerrar", color = colorScheme.onSurfaceVariant)
             }
         }
     )
